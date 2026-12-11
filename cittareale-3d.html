@@ -6,9 +6,73 @@
 #pos{position:fixed;right:14px;top:12px;background:rgba(255,255,255,.82);padding:10px 14px;border-radius:6px;color:#223;display:flex;gap:12px;align-items:center;font-variant-numeric:tabular-nums}
 #posT{max-width:270px}
 #src{opacity:0.35;text-align:right;position:fixed;right:12px;bottom:10px;background:rgba(255,255,255,.55);backdrop-filter:blur(3px);padding:4px 10px;border-radius:4px;font-size:12px;color:#223;pointer-events:none}
-#pos svg{width:64px;height:64px}</style>
+#pos svg{width:64px;height:64px}
+
+/* fix barra ricerca */
+#search-box {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 300px;
+  max-width: calc(100vw - 420px);
+  z-index: 20;
+}
+#search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 14px;
+  border: 1px solid rgba(34, 34, 51, 0.25);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(4px);
+  color: #223;
+  font: inherit;
+  outline: none;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+#search-input:focus {
+  background: #fff;
+  border-color: #223;
+}
+#search-results {
+  margin-top: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.15);
+  display: none;
+}
+.search-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid rgba(34,34,51,0.08);
+}
+.search-item:last-child { border-bottom: none; }
+.search-item:hover { background: #e6eff7; }
+.search-tag {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #dde6ee;
+  color: #334;
+  font-weight: 600;
+}
+
+</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.151.3/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.151.3/examples/jsm/"}}</script>
 </head><body><div id="hud"><b>Cittareale (RI)</b><br><span id="info"></span><br>Trascina: ruota · Rotella: zoom · Destro: sposta<br><b>G</b>: guida (WASD/frecce, Shift turbo) <span id="spd"></span></div>
+
+<!-- fix barra di ricerca -->
+<div id="search-box">
+  <input id="search-input" type="text" placeholder="Cerca frazione, monte o strada..." autocomplete="off">
+  <div id="search-results"></div>
+</div>
+
 <div id="pos"><svg viewBox="-34 -34 68 68"><circle r="31" fill="#fff" stroke="#223" stroke-width="1.5"/><g id="dial"><path d="M0-29 5-17H-5Z" fill="#d8362a"/><text y="-8" text-anchor="middle" font-size="11" font-weight="700" fill="#d8362a">N</text><text y="20" text-anchor="middle" font-size="9" fill="#223">S</text><text x="20" y="3" text-anchor="middle" font-size="9" fill="#223">E</text><text x="-20" y="3" text-anchor="middle" font-size="9" fill="#223">O</text></g><path d="M0-12 6 8 0 4-6 8Z" fill="#223"/></svg><div id="posT"></div></div>
 <div id="src">Dati: DEM TINITALY 1.1 © INGV · Confini amministrativi 01/01/2026 © Istat · Strade, edifici e località © contributori OpenStreetMap (ODbL) - Realizzazione: Alberto Nelli + Anthropic Claude 2026</div>
 <script type="module">
@@ -19,6 +83,7 @@ const {w,h,x0,z0}=D,S=10;
 // vista iniziale: INIT_ZOOM 1 = comune intero, 2 = 200% (camera a metà distanza); ROT_SPEED = rotazione automatica all'avvio (2 = un giro in ~30 s a 60 fps)
 const CAM_DIST=2.5,DRIVE_FOV=62; // camera di guida: distanza dall'auto (m) e campo visivo verticale (°)
 const INIT_ZOOM=4,ROT_SPEED=.4;
+const SIGN_R=100; // raggio in metri attorno al punto OSM della località: le strade che lo attraversano ricevono il cartello
 
 const raw=Uint8Array.from(atob(D.hm),c=>c.charCodeAt(0)),U=new Uint16Array(raw.buffer);
 const HG=new Float32Array(w*h),MK=new Uint8Array(w*h);let hmin=1e9,hmax=-1e9;
@@ -31,9 +96,104 @@ const hT=(x,z)=>{const gx=Math.min(w-1.001,Math.max(0,(x-x0)/S)),gz=Math.min(h-1
 const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);document.body.appendChild(renderer.domElement);
 const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0xb4b8bc,4.5e-5);
 const cam=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,5,80000);
+
+//fix sole
 // sole basso da OSO (azimut 240°, elevazione 16°), condiviso da luci e shader
-const SUN=new THREE.Vector3(-.832,.276,.48).normalize(),UN={sunDir:{value:SUN},time:{value:0}};
-scene.add(new THREE.HemisphereLight(0xb8cce6,0x4a4a30,.6));const sun=new THREE.DirectionalLight(0xffdcb4,1.15);sun.position.copy(SUN);scene.add(sun);
+//const SUN=new THREE.Vector3(-.832,.276,.48).normalize(),UN={sunDir:{value:SUN},time:{value:0}};
+
+// Posizione astronomica del Sole per Cittareale
+const LAT = D.geo.la[0] * Math.PI / 180;
+const LON = D.geo.lo[0];
+
+const SUN = new THREE.Vector3();
+const UN = { sunDir: { value: SUN }, time: { value: 0 } };
+
+scene.add(new THREE.HemisphereLight(0xb8cce6, 0x4a4a30, .6));
+
+const sun = new THREE.DirectionalLight(0xffdcb4, 1.15);sun.position.copy(SUN);scene.add(sun);
+
+// Calcolo della posizione del Sole
+function updateSun() {
+    const date = new Date();
+
+    const day = Math.floor(
+        (Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+        - Date.UTC(date.getFullYear(), 0, 0)) / 86400000
+    );
+
+    const hour = date.getUTCHours()
+        + date.getUTCMinutes() / 60
+        + date.getUTCSeconds() / 3600;
+
+    const gamma = 2 * Math.PI / 365 * (day - 1 + (hour - 12) / 24);
+
+    // Equazione del tempo (minuti)
+    const eqTime = 229.18 * (
+        0.000075
+        + 0.001868 * Math.cos(gamma)
+        - 0.032077 * Math.sin(gamma)
+        - 0.014615 * Math.cos(2 * gamma)
+        - 0.040849 * Math.sin(2 * gamma)
+    );
+
+    // Declinazione solare
+    const dec =
+        0.006918
+        - 0.399912 * Math.cos(gamma)
+        + 0.070257 * Math.sin(gamma)
+        - 0.006758 * Math.cos(2 * gamma)
+        + 0.000907 * Math.sin(2 * gamma)
+        - 0.002697 * Math.cos(3 * gamma)
+        + 0.00148 * Math.sin(3 * gamma);
+
+    // Ora solare vera
+    const minutes = hour * 60 + eqTime + 4 * LON;
+    const solarTime = ((minutes % 1440) + 1440) % 1440;
+
+    // Angolo orario
+    const H = (solarTime / 4 - 180) * Math.PI / 180;
+
+    // Elevazione
+    const elevation = Math.asin(
+        Math.sin(LAT) * Math.sin(dec) +
+        Math.cos(LAT) * Math.cos(dec) * Math.cos(H)
+    );
+
+    // Azimut da Nord, in senso orario
+    const azimuth = Math.atan2(
+        Math.sin(H),
+        Math.cos(H) * Math.sin(LAT) -
+        Math.tan(dec) * Math.cos(LAT)
+    ) + Math.PI;
+
+    // Conversione in coordinate Three.js:
+    // X = Est, Y = alto, Z = Sud
+    const horizontal = Math.cos(elevation);
+
+    SUN.set(
+        horizontal * Math.sin(azimuth),
+        Math.sin(elevation),
+        -horizontal * Math.cos(azimuth)
+    ).normalize();
+
+    sun.position.copy(SUN);
+
+    // Intensità della luce in funzione dell'altezza solare
+    sun.intensity = Math.max(0, Math.sin(elevation)) * 1.4;
+}
+
+// Prima sincronizzazione
+updateSun();
+
+
+
+
+
+
+
+//scene.add(new THREE.HemisphereLight(0xb8cce6,0x4a4a30,.6));
+//const sun=new THREE.DirectionalLight(0xffdcb4,1.15);sun.position.copy(SUN);scene.add(sun);
+
 const NZ=`uniform vec3 sunDir;uniform float time;
 float hs(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+1.),f.x),f.y);}
@@ -72,31 +232,50 @@ for(let cj=0;cj<h-1;cj+=CH)for(let ci=0;ci<w-1;ci+=CH){
  for(let j=0;j<m;j++)for(let i=0;i<n;i++){const a=j*(n+1)+i,b=a+1,c=a+n+1,d=c+1;idx.push(a,c,b,b,c,d)}
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));g.setAttribute('msk',new THREE.Float32BufferAttribute(cl,1));g.setIndex(idx);
  {const m=new THREE.Mesh(g,tmat);TER.push(m);scene.add(m)}}
-// edifici: texture procedurali (coppi, conci di pietra chiara, mattoni chiari) con tinta variabile per edificio
+// edifici: texture procedurali e finestre nello shader, senza mesh aggiuntive; tetti visibili da entrambi i lati
 let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
 function tex(draw,m){const c=document.createElement('canvas');c.width=c.height=256;draw(c.getContext('2d'));const t=new THREE.CanvasTexture(c);
  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(1/m,1/m);t.anisotropy=renderer.capabilities.getMaxAnisotropy();return t}
+
 const roofT=tex(g=>{for(let k=0;k<16;k++){const v=k%2?.62:1,gr=g.createLinearGradient(k*16,0,k*16+16,0);
   gr.addColorStop(0,`rgb(${110*v|0},${48*v|0},${30*v|0})`);gr.addColorStop(.5,`rgb(${196*v|0},${98*v|0},${62*v|0})`);gr.addColorStop(1,`rgb(${110*v|0},${48*v|0},${30*v|0})`);g.fillStyle=gr;g.fillRect(k*16,0,16,256)}
  for(let r=0;r<8;r++){for(let k=0;k<16;k++){g.fillStyle=`rgba(${rnd()<.5?'40,20,10':'255,220,180'},${rnd()*.18})`;g.fillRect(k*16,r*32,16,32)}g.fillStyle='rgba(30,10,0,.35)';g.fillRect(0,r*32+27,256,5)}},2.4);
+
 const stoneT=tex(g=>{g.fillStyle='#b8b0a2';g.fillRect(0,0,256,256);let y=0;while(y<256){const hh=Math.min(256-y,20+rnd()*14|0);let x=-rnd()*40;
   while(x<256){const ww=30+rnd()*45,l=200+rnd()*40|0;g.fillStyle=`rgb(${l},${l-6},${l-16})`;g.fillRect(x+2,y+2,ww-3,hh-3);if(x+ww>256){g.fillRect(x-256+2,y+2,ww-3,hh-3)}x+=ww}y+=hh}
- for(let i=0;i<4000;i++){g.fillStyle=`rgba(0,0,0,${rnd()*.08})`;g.fillRect(rnd()*256,rnd()*256,2,2)}},3);
+ for(let i=0;i<4000;i++){g.fillStyle=`rgba(0,0,0,${rnd()*.08})`;g.fillRect(rnd()*256,rnd()*256,2,2)} 
+ },3);
+  
 const brickT=tex(g=>{g.fillStyle='#d6ccb8';g.fillRect(0,0,256,256);for(let r=0;r<16;r++)for(let k=-1;k<5;k++){const l=.85+rnd()*.15;
-  g.fillStyle=`rgb(${232*l|0},${205*l|0},${165*l|0})`;g.fillRect(k*64+(r%2)*32+2,r*16+2,61,13)}},1.6);
+  g.fillStyle=`rgb(${232*l|0},${205*l|0},${165*l|0})`;g.fillRect(k*64+(r%2)*32+2,r*16+2,61,13)}  
+  },1.6);
+
+
 // tetto a due falde sul rettangolo minimo orientato dell'impronta: colmo sul lato lungo, pendenza ~38%, gronde e timpani sporgenti
 const UP=new THREE.Vector3(0,1,0),tA=new THREE.Vector3(),tB=new THREE.Vector3(),tN=new THREE.Vector3(),V=(x,y,z)=>new THREE.Vector3(x,y,z);
+
+
+
 function tri(B,ps,uv,c,want){tA.subVectors(ps[1],ps[0]);tB.subVectors(ps[2],ps[0]);tN.crossVectors(tA,tB).normalize();
  if(tN.dot(want)<0){ps=[ps[0],ps[2],ps[1]];uv=[uv[0],uv[2],uv[1]];tN.negate()}
- for(let i=0;i<3;i++){B.P.push(ps[i].x,ps[i].y,ps[i].z);B.N.push(tN.x,tN.y,tN.z);B.T.push(uv[i][0],uv[i][1]);B.C.push(c.r,c.g,c.b)}}
+ for(let i=0;i<3;i++){B.P.push(ps[i].x,ps[i].y,ps[i].z);B.N.push(tN.x,tN.y,tN.z);B.T.push(uv[i][0],uv[i][1]);B.C.push(c.r,c.g,c.b);B.F.push(-1,-1,0,0)}}
 const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,[p[0],p[2],p[3]],[uv[0],uv[2],uv[3]],c,w)};
-{const bins=[roofT,stoneT,brickT].map(map=>({map,P:[],N:[],T:[],C:[]}));
+
+{const bins=[roofT,stoneT,brickT].map(map=>({map,P:[],N:[],T:[],C:[],F:[]}));
  for(const b of D.b){const pts=[];for(let k=11;k<b.length;k+=2)pts.push(new THREE.Vector2(b[k],-b[k+1]));
   const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts),{depth:b[1],bevelEnabled:false});g.rotateX(-Math.PI/2);g.translate(0,b[0],0);
   const p=g.attributes.position.array,n=g.attributes.normal.array,uv=g.attributes.uv.array,wt=rnd()<.6?1:2,wl=.86+rnd()*.14,rl=.8+rnd()*.25,
    wc=new THREE.Color(wl,wl*.98,wl*.94),rc=new THREE.Color(rl,rl*(.92+rnd()*.06),rl*.9),W=bins[wt];
+  const floors=Math.max(1,Math.round(b[1]/3)),fh=b[1]/floors;
   for(let t=0;t<p.length;t+=9){if(Math.abs(n[t+1])>.5)continue;
-   for(let v=0;v<3;v++){const o=t+3*v,u=(t/3+v)*2;W.P.push(p[o],p[o+1],p[o+2]);W.N.push(n[o],n[o+1],n[o+2]);W.T.push(uv[u],uv[u+1]);W.C.push(wc.r,wc.g,wc.b)}}g.dispose();
+   // Ogni facciata ha un numero intero di finestre e ogni piano (circa 3 m) una fila completa.
+   const s=[0,3,6].map(v=>p[t+v]*n[t+2]-p[t+v+2]*n[t]),lo=Math.min(...s),hi=Math.max(...s),len=hi-lo,cols=Math.max(1,Math.round(len/5));
+   const ia=3*s.indexOf(lo),ib=3*s.indexOf(hi),sx=p[t+ia],sz=p[t+ia+2],qx=p[t+ib],qz=p[t+ib+2],ga=hT(sx,sz),gb=hT(qx,qz);
+   let dev=0;for(let k=1;k<8;k++){const q=k/8;dev=Math.max(dev,hT(sx+(qx-sx)*q,sz+(qz-sz)*q)-(ga+(gb-ga)*q))}
+   const g0=(ga+dev+.15-b[0])/fh,gs=(gb-ga)/fh/cols;
+   for(let v=0;v<3;v++){const o=t+3*v,u=(t/3+v)*2;W.P.push(p[o],p[o+1],p[o+2]);W.N.push(n[o],n[o+1],n[o+2]);W.T.push(uv[u],uv[u+1]);W.C.push(wc.r,wc.g,wc.b);
+    W.F.push(len>0?(s[v]-lo)/len*cols:0,(p[o+1]-b[0])/b[1]*floors,g0,gs)}}g.dispose();
+   
   const [b0,bh,rise,ax,az,bx,bz,cx,cz,dx,dz]=b,ey=b0+bh,A=V(ax,ey,az),Bp=V(bx,ey,bz),Cp=V(cx,ey,cz),Dp=V(dx,ey,dz);
   const R1=V((ax+dx)/2,ey+rise,(az+dz)/2),R2=V((bx+cx)/2,ey+rise,(bz+cz)/2),u=V(bx-ax,0,bz-az).normalize(),n1=V(ax-dx,0,az-dz),hw=n1.length()/2;n1.normalize();
   const sl=rise/hw,o=.45,oe=.3,n2=n1.clone().negate(),ex=(q,nn,sg)=>q.clone().addScaledVector(nn,o).addScaledVector(u,sg*oe).addScaledVector(UP,-o*sl);
@@ -105,7 +284,28 @@ const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,
   quad(bins[0],[ex(Cp,n2,1),ex(Dp,n2,-1),R1e,R2e],[[L,sv],[0,sv],[0,0],[L,0]],rc,UP);
   tri(W,[Dp,A,R1],[[0,0],[2*hw,0],[hw,rise]],wc,u.clone().negate());tri(W,[Bp,Cp,R2],[[0,0],[2*hw,0],[hw,rise]],wc,u)}
  for(const B of bins){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(B.P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(B.N,3));
-  g.setAttribute('uv',new THREE.Float32BufferAttribute(B.T,2));g.setAttribute('color',new THREE.Float32BufferAttribute(B.C,3));scene.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({map:B.map,vertexColors:true})))}}
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(B.T,2));g.setAttribute('color',new THREE.Float32BufferAttribute(B.C,3));
+  const mat=new THREE.MeshLambertMaterial({map:B.map,vertexColors:true,side:B===bins[0]?THREE.DoubleSide:THREE.FrontSide});
+  if(B!==bins[0]){
+   g.setAttribute('windowUv',new THREE.Float32BufferAttribute(B.F,4));
+   mat.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec4 windowUv;varying vec4 vWindowUv;\n'+shader.vertexShader;
+    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvWindowUv=windowUv;');
+    shader.fragmentShader='varying vec4 vWindowUv;\n'+shader.fragmentShader;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+     if(vWindowUv.y>=0.){
+      vec2 f=fract(vWindowUv.xy);
+      float col=floor(vWindowUv.x),ground=vWindowUv.z+vWindowUv.w*(col+.5)+abs(vWindowUv.w)*.2;
+      if(floor(vWindowUv.y)+.25>=ground&&f.x>.30&&f.x<.70&&f.y>.25&&f.y<.78){
+       bool pane=f.x>.34&&f.x<.66&&f.y>.29&&f.y<.74&&abs(f.x-.5)>.015&&abs(f.y-.515)>.015;
+       diffuseColor.rgb=pane?mix(vec3(.12,.22,.29),vec3(.40,.57,.65),f.y):vec3(.20,.17,.13);
+      }
+     }`);
+   };
+  }
+  scene.add(new THREE.Mesh(g,mat))}}
+
+
 // strade: asfalto con mezzeria tratteggiata, secondarie sbrecciate, sterrati con solchi ed erba centrale
 {const W={primary:7,primary_link:6,secondary:6,tertiary:5,tertiary_link:5,unclassified:4.5,residential:4.5,service:3,track:2.5},
  KD={primary:0,primary_link:0,secondary:0,tertiary:0,tertiary_link:1,unclassified:1,residential:1,service:1,track:2},GS=[0,1,2,3].map(()=>({P:[],N:[],A:[],I:[]})),SK={P:[],N:[],A:[],I:[]};
@@ -131,7 +331,6 @@ const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,
  [[SK,1],...GS.map((G,k)=>[G,5-k])].forEach(([G,ro])=>{if(!G.I.length)return;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(G.P,3));g.setAttribute('rd',new THREE.Float32BufferAttribute(G.A,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(G.N,3));g.setIndex(G.I);const m=new THREE.Mesh(g,RM);m.renderOrder=ro;scene.add(m)})}
 // cartelli di centro abitato: dove una strada asfaltata entra nel raggio di 100 m da una località, a destra per chi entra;
 // sul retro il cartello di fine centro abitato con la barra rossa
-const SIGN_R=100; // raggio in metri attorno al punto OSM della località: le strade che lo attraversano ricevono il cartello
 let nSign=0;
 {const R=SIGN_R,HW=[3.5,2.25],KS={primary:0,primary_link:0,secondary:0,tertiary:0,tertiary_link:1,unclassified:1,residential:1};
  const post=new THREE.CylinderGeometry(.035,.035,2.1,8),pm=new THREE.MeshLambertMaterial({color:0x9aa0a6}),edge=new THREE.MeshLambertMaterial({color:0x8c9096}),cache={};
@@ -160,8 +359,16 @@ let nSign=0;
  scene.add(new THREE.Line(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(p,3)),new THREE.LineBasicMaterial({color:0xd8362a})))}
 const ctl=new OrbitControls(cam,renderer.domElement);ctl.target.set(0,(hmin+hmax)/2,0);cam.position.set(4000,hmax+7000-(hmin+hmax)/2,9000).divideScalar(INIT_ZOOM).add(ctl.target);ctl.autoRotate=true;ctl.autoRotateSpeed=ROT_SPEED;
 for(const ev of ['pointerdown','wheel'])renderer.domElement.addEventListener(ev,()=>{ctl.autoRotate=false},{once:true});
-ctl.maxPolarAngle=1.52;ctl.enableDamping=true;ctl.zoomSpeed=4;ctl.update();
+
+ctl.maxPolarAngle=1.52;
+ctl.enableDamping=true;
+ctl.zoomSpeed=4;
+ctl.panSpeed=1;
+ctl.update();
+
+
 document.getElementById('info').textContent=`${D.b.length} edifici · ${D.r.length} strade · ${nSign} cartelli · quote ${hmin.toFixed(0)}–${hmax.toFixed(0)} m`;
+console.log(D);//b=edifici, r=roads, rn=road names, p=frazioni, pk=montagne, bd=confini
 addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
 // guida: auto arcade che segue il terreno
@@ -217,5 +424,173 @@ function roadAt(x,z){let best=64,bi=-1;for(let i=0;i<D.r.length;i++){const r=D.r
 function updPos(){if(clk.elapsedTime-rT>.25){rT=clk.elapsedTime;rName=roadAt(car.position.x,car.position.z)}const u=car.position.x/1000,v=car.position.z/1000,br=((-yaw*180/Math.PI+G.g)%360+360)%360;
  dial.setAttribute('transform',`rotate(${-br})`);
  posT.innerHTML=`${rName}<br>Lat ${pl(G.la,u,v).toFixed(6)}°<br>Lon ${pl(G.lo,u,v).toFixed(6)}°<br>Alt ${(car.position.y-.1).toFixed(0)} m<br>Rotta ${br.toFixed(0)}° ${CARD[Math.round(br/45)%8]}`}
-renderer.setAnimationLoop(()=>{updPos();const dt=Math.min(clk.getDelta(),.05);if(drive)driveStep(dt);else ctl.update();UN.time.value+=dt;sky.position.copy(cam.position);renderer.render(scene,cam)});
+
+
+
+/* fix barra di ricerca */
+// --- RICERCA E VOLO VERSO IL PUNTO ---
+const searchInput = document.getElementById('search-input');
+const searchResults = document.getElementById('search-results');
+
+function buildSearchIndex() {
+  const list = [];
+
+  // 1. Frazioni / Località: D.p = [nome, x, z, y]
+  (D.p || []).forEach(item => {
+    const name = Array.isArray(item) ? item[0] : (item.n || item.name);
+    const x = Array.isArray(item) ? item[1] : item.x;
+    const z = Array.isArray(item) ? item[2] : item.z;
+    if (name && x != null && z != null) {
+      list.push({ name, type: 'Frazione', x, z, dist: 650 });
+    }
+  });
+
+  // 2. Montagne / Cime: D.pk = [nome, x, z, y, ele, kind]
+  (D.pk || []).forEach(item => {
+    const name = Array.isArray(item) ? item[0] : (item.n || item.name);
+    const x = Array.isArray(item) ? item[1] : item.x;
+    const z = Array.isArray(item) ? item[2] : item.z;
+    if (name && x != null && z != null) {
+      list.push({ name, type: 'Monte', x, z, dist: 1100 });
+    }
+  });
+
+  // 3. Strade: nomi in D.rn[i], coordinate in D.r[i] (1, x; 2, z; passo 3)
+  const roadNames = new Set();
+  (D.rn || []).forEach((name, i) => {
+    const r = D.r && D.r[i];
+    if (!name || !r || r.length < 3 || roadNames.has(name)) return;
+    roadNames.add(name);
+
+    const pts = [];
+    for (let k = 1; k < r.length; k += 3) pts.push([r[k], r[k + 1]]);
+    if (!pts.length) return;
+
+    const [x, z] = pts[Math.floor(pts.length / 2)];
+    list.push({ name, type: 'Strada', x, z, dist: 550 });
+  });
+
+  return list;
+}
+
+const searchIndex = buildSearchIndex();
+
+let flyAnim = null;
+function flyTo(x, z, dist = 700) {
+  if (typeof drive !== 'undefined' && drive) {
+    drive = false;
+    cam.fov = 50;
+    cam.near = 5;
+    cam.updateProjectionMatrix();
+    ctl.enabled = true;
+    if (typeof spd !== 'undefined' && spd) spd.textContent = '';
+  }
+  ctl.autoRotate = false;
+
+  const y = typeof hT === 'function' ? hT(x, z) : 0;
+  const startTarget = ctl.target.clone();
+  const endTarget = new THREE.Vector3(x, y, z);
+
+  const offset = cam.position.clone().sub(startTarget);
+  if (offset.lengthSq() < 0.001) offset.set(0, 1, 1);
+  offset.normalize().multiplyScalar(dist);
+  offset.y = Math.max(offset.y, dist * 0.45);
+
+  const startCam = cam.position.clone();
+  const endCam = endTarget.clone().add(offset);
+
+  const t0 = performance.now();
+  const duration = 900;
+
+  function step(now) {
+    const p = Math.min(1, (now - t0) / duration);
+    const ease = 1 - Math.pow(1 - p, 3);
+    ctl.target.lerpVectors(startTarget, endTarget, ease);
+    cam.position.lerpVectors(startCam, endCam, ease);
+    ctl.update();
+    if (p < 1) flyAnim = requestAnimationFrame(step);
+  }
+  if (flyAnim) cancelAnimationFrame(flyAnim);
+  flyAnim = requestAnimationFrame(step);
+}
+
+searchInput.addEventListener('input', () => {
+  const q = searchInput.value.trim().toLowerCase();
+  searchResults.innerHTML = '';
+  if (!q) {
+    searchResults.style.display = 'none';
+    return;
+  }
+
+  const matches = searchIndex
+    .filter(item => item.name.toLowerCase().includes(q))
+    .slice(0, 15);
+
+  if (!matches.length) {
+    searchResults.style.display = 'none';
+    return;
+  }
+
+  matches.forEach(item => {
+    const row = document.createElement('div');
+    row.className = 'search-item';
+    row.innerHTML = `<span>${item.name}</span><span class="search-tag">${item.type}</span>`;
+    row.addEventListener('click', () => {
+      flyTo(item.x, item.z, item.dist);
+      searchInput.value = item.name;
+      searchResults.style.display = 'none';
+    });
+    searchResults.appendChild(row);
+  });
+  searchResults.style.display = 'block';
+});
+
+searchInput.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    searchResults.style.display = 'none';
+    searchInput.blur();
+  }
+});
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('#search-box')) searchResults.style.display = 'none';
+});
+
+
+
+
+
+
+
+
+
+
+//fix sole
+let lastSunUpdate = 0;
+
+
+renderer.setAnimationLoop(()=>{
+    updPos();
+
+    const dt = Math.min(clk.getDelta(), .05);
+
+    if (drive) driveStep(dt);
+    else ctl.update();
+
+    UN.time.value += dt;
+
+    //fix sole: aggiorna la posizione astronomica ogni secondo
+    if (performance.now() - lastSunUpdate > 1000) {
+        lastSunUpdate = performance.now();
+        updateSun();
+    }
+
+    sky.position.copy(cam.position);
+    renderer.render(scene, cam);
+});
+
+
+
+
 </script></body></html>
