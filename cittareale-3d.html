@@ -121,11 +121,37 @@ const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,
  if(s>1.)c=mix(vec3(.52,.47,.38),vec3(.36,.42,.22),smoothstep(.2,.9,s-1.+.3*(g2-.5)))*(.85+.25*g);
  gl_FragColor=vec4(shade(c,normalize(vN),vW),1.);}`});
  [[SK,1],...GS.map((G,k)=>[G,5-k])].forEach(([G,ro])=>{if(!G.I.length)return;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(G.P,3));g.setAttribute('rd',new THREE.Float32BufferAttribute(G.A,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(G.N,3));g.setIndex(G.I);const m=new THREE.Mesh(g,RM);m.renderOrder=ro;scene.add(m)})}
+// cartelli di centro abitato: dove una strada asfaltata entra nel raggio di 100 m da una località, a destra per chi entra;
+// sul retro il cartello di fine centro abitato con la barra rossa
+const SIGN_R=100; // raggio in metri attorno al punto OSM della località: le strade che lo attraversano ricevono il cartello
+let nSign=0;
+{const R=SIGN_R,HW=[3.5,2.25],KS={primary:0,primary_link:0,secondary:0,tertiary:0,tertiary_link:1,unclassified:1,residential:1};
+ const post=new THREE.CylinderGeometry(.035,.035,2.1,8),pm=new THREE.MeshLambertMaterial({color:0x9aa0a6}),edge=new THREE.MeshLambertMaterial({color:0x8c9096}),cache={};
+ function signMats(n){if(cache[n])return cache[n];const mk=bar=>{const c=document.createElement('canvas'),g=c.getContext('2d'),f='bold 110px Arial,Helvetica,sans-serif';g.font=f;
+   c.width=Math.max(420,g.measureText(n).width+130);c.height=200;g.fillStyle='#f2f2ee';g.fillRect(0,0,c.width,c.height);g.strokeStyle='#161616';g.lineWidth=9;
+   g.beginPath();g.roundRect?g.roundRect(14,14,c.width-28,c.height-28,22):g.rect(14,14,c.width-28,c.height-28);g.stroke();
+   g.font=f;g.fillStyle='#161616';g.textAlign='center';g.textBaseline='middle';g.fillText(n,c.width/2,c.height/2+8);
+   if(bar){g.strokeStyle='#c8102e';g.lineWidth=22;g.beginPath();g.moveTo(40,c.height-30);g.lineTo(c.width-40,30);g.stroke()}
+   const t=new THREE.CanvasTexture(c);t.anisotropy=renderer.capabilities.getMaxAnisotropy();return [new THREE.MeshLambertMaterial({map:t,emissive:0x303030}),c.width/c.height]};
+  const [fr,asp]=mk(false),[bk]=mk(true);return cache[n]={mf:[edge,edge,edge,edge,fr,edge],mb:[edge,edge,edge,edge,edge,bk],asp}}
+ const placed=[];
+ for(const [n,px,pz] of D.p){const N=n.toUpperCase();
+  for(const r of D.r){const kd=KS[r[0]];if(kd===undefined)continue;
+   for(let k=4;k<r.length;k+=3){const ax=r[k-3],az=r[k-2],bx=r[k],bz=r[k+1],da=Math.hypot(ax-px,az-pz),db=Math.hypot(bx-px,bz-pz);
+    if((da>R)===(db>R))continue;
+    const f=(da-R)/(da-db),cx=ax+(bx-ax)*f,cz=az+(bz-az)*f;let tx=bx-ax,tz=bz-az;if(da<=R){tx=-tx;tz=-tz}const l=Math.hypot(tx,tz)||1;tx/=l;tz/=l;
+    const off=HW[kd]+1.3,sx=cx-tz*off,sz=cz+tx*off;
+    if(placed.some(q=>q[0]===N&&Math.hypot(q[1]-sx,q[2]-sz)<20))continue;placed.push([N,sx,sz]);
+    const {mf,mb,asp}=signMats(N),wd=.6*asp,G=new THREE.Group(),bg=new THREE.BoxGeometry(wd,.6,.02);
+    for(const [mm,z] of [[mf,.05],[mb,-.05]]){const p=new THREE.Mesh(bg,mm);p.position.set(0,1.75,z);G.add(p)} // due pannelli schiena contro schiena, pali in mezzo
+    for(const x of [-wd*.32,wd*.32]){const m=new THREE.Mesh(post,pm);m.position.set(x,1.05,0);G.add(m)}
+    G.position.set(sx,hT(sx,sz),sz);G.rotation.y=Math.atan2(-tx,-tz);scene.add(G)}}}
+ nSign=placed.length}
 // confine comunale Istat
 {const p=[];for(let k=0;k<D.bd.length;k+=3)p.push(D.bd[k],D.bd[k+2],D.bd[k+1]);
  scene.add(new THREE.Line(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(p,3)),new THREE.LineBasicMaterial({color:0xd8362a})))}
 const ctl=new OrbitControls(cam,renderer.domElement);ctl.target.set(0,(hmin+hmax)/2,0);cam.position.set(4000,hmax+7000,9000);ctl.maxPolarAngle=1.52;ctl.enableDamping=true;ctl.zoomSpeed=4;ctl.update();
-document.getElementById('info').textContent=`${D.b.length} edifici · ${D.r.length} strade · quote ${hmin.toFixed(0)}–${hmax.toFixed(0)} m`;
+document.getElementById('info').textContent=`${D.b.length} edifici · ${D.r.length} strade · ${nSign} cartelli · quote ${hmin.toFixed(0)}–${hmax.toFixed(0)} m`;
 addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
 // guida: auto arcade che segue il terreno
