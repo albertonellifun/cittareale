@@ -16,6 +16,8 @@ const raw=Uint8Array.from(atob(D.hm),c=>c.charCodeAt(0)),U=new Uint16Array(raw.b
 const HG=new Float32Array(w*h),MK=new Uint8Array(w*h);let hmin=1e9,hmax=-1e9;
 for(let k=0;k<w*h;k++){HG[k]=(U[k]>>1)/10;MK[k]=U[k]&1;hmin=Math.min(hmin,HG[k]);hmax=Math.max(hmax,HG[k]);}
 const hAt=(i,j)=>HG[Math.min(h-1,Math.max(0,j))*w+Math.min(w-1,Math.max(0,i))];
+const hW=(x,z)=>{const gx=Math.min(w-1.001,Math.max(0,(x-x0)/S)),gz=Math.min(h-1.001,Math.max(0,(z-z0)/S)),i=gx|0,j=gz|0,fx=gx-i,fz=gz-j;
+ return (hAt(i,j)*(1-fx)+hAt(i+1,j)*fx)*(1-fz)+(hAt(i,j+1)*(1-fx)+hAt(i+1,j+1)*fx)*fz};
 const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);document.body.appendChild(renderer.domElement);
 const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0xb4b8bc,4.5e-5);
 const cam=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,5,80000);
@@ -60,30 +62,45 @@ for(let cj=0;cj<h-1;cj+=CH)for(let ci=0;ci<w-1;ci+=CH){
  for(let j=0;j<m;j++)for(let i=0;i<n;i++){const a=j*(n+1)+i,b=a+1,c=a+n+1,d=c+1;idx.push(a,c,b,b,c,d)}
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));g.setAttribute('msk',new THREE.Float32BufferAttribute(cl,1));g.setIndex(idx);
  scene.add(new THREE.Mesh(g,tmat))}
-// edifici: estrusione delle impronte OSM, un'unica geometria
-{const P=[],N=[],C=[],roof=new THREE.Color(0xa8553a),wall=new THREE.Color(0xdcd2c2);
+// edifici: texture procedurali (coppi, conci di pietra chiara, mattoni chiari) con tinta variabile per edificio
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+function tex(draw,m){const c=document.createElement('canvas');c.width=c.height=256;draw(c.getContext('2d'));const t=new THREE.CanvasTexture(c);
+ t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(1/m,1/m);t.anisotropy=renderer.capabilities.getMaxAnisotropy();return t}
+const roofT=tex(g=>{for(let k=0;k<16;k++){const v=k%2?.62:1,gr=g.createLinearGradient(k*16,0,k*16+16,0);
+  gr.addColorStop(0,`rgb(${110*v|0},${48*v|0},${30*v|0})`);gr.addColorStop(.5,`rgb(${196*v|0},${98*v|0},${62*v|0})`);gr.addColorStop(1,`rgb(${110*v|0},${48*v|0},${30*v|0})`);g.fillStyle=gr;g.fillRect(k*16,0,16,256)}
+ for(let r=0;r<8;r++){for(let k=0;k<16;k++){g.fillStyle=`rgba(${rnd()<.5?'40,20,10':'255,220,180'},${rnd()*.18})`;g.fillRect(k*16,r*32,16,32)}g.fillStyle='rgba(30,10,0,.35)';g.fillRect(0,r*32+27,256,5)}},2.4);
+const stoneT=tex(g=>{g.fillStyle='#b8b0a2';g.fillRect(0,0,256,256);let y=0;while(y<256){const hh=Math.min(256-y,20+rnd()*14|0);let x=-rnd()*40;
+  while(x<256){const ww=30+rnd()*45,l=200+rnd()*40|0;g.fillStyle=`rgb(${l},${l-6},${l-16})`;g.fillRect(x+2,y+2,ww-3,hh-3);if(x+ww>256){g.fillRect(x-256+2,y+2,ww-3,hh-3)}x+=ww}y+=hh}
+ for(let i=0;i<4000;i++){g.fillStyle=`rgba(0,0,0,${rnd()*.08})`;g.fillRect(rnd()*256,rnd()*256,2,2)}},3);
+const brickT=tex(g=>{g.fillStyle='#d6ccb8';g.fillRect(0,0,256,256);for(let r=0;r<16;r++)for(let k=-1;k<5;k++){const l=.85+rnd()*.15;
+  g.fillStyle=`rgb(${232*l|0},${205*l|0},${165*l|0})`;g.fillRect(k*64+(r%2)*32+2,r*16+2,61,13)}},1.6);
+{const bins=[roofT,stoneT,brickT].map(map=>({map,P:[],N:[],T:[],C:[]})),tc=new THREE.Color();
  for(const b of D.b){const pts=[];for(let k=2;k<b.length;k+=2)pts.push(new THREE.Vector2(b[k],-b[k+1]));
   const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts),{depth:b[1],bevelEnabled:false});g.rotateX(-Math.PI/2);g.translate(0,b[0],0);
-  const p=g.attributes.position.array,nn=g.attributes.normal.array;for(let k=0;k<p.length;k+=3){P.push(p[k],p[k+1],p[k+2]);N.push(nn[k],nn[k+1],nn[k+2]);const c=nn[k+1]>.5?roof:wall;C.push(c.r,c.g,c.b)}g.dispose()}
- const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));
- scene.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true})))}
+  const p=g.attributes.position.array,n=g.attributes.normal.array,uv=g.attributes.uv.array,wt=rnd()<.6?1:2,wl=.86+rnd()*.14,rl=.8+rnd()*.25;
+  for(let t=0;t<p.length;t+=9){const ny=n[t+1];if(ny<-.5)continue;const B=bins[ny>.5?0:wt];
+   ny>.5?tc.setRGB(rl,rl*(.92+rnd()*.06),rl*.9):tc.setRGB(wl,wl*.98,wl*.94);
+   for(let v=0;v<3;v++){const o=t+3*v,u=(t/3+v)*2;B.P.push(p[o],p[o+1],p[o+2]);B.N.push(n[o],n[o+1],n[o+2]);B.T.push(uv[u],uv[u+1]);B.C.push(tc.r,tc.g,tc.b)}}g.dispose()}
+ for(const B of bins){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(B.P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(B.N,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(B.T,2));g.setAttribute('color',new THREE.Float32BufferAttribute(B.C,3));scene.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({map:B.map,vertexColors:true})))}}
 // strade: asfalto con mezzeria tratteggiata, secondarie sbrecciate, sterrati con solchi ed erba centrale
 {const W={primary:7,primary_link:6,secondary:6,tertiary:5,tertiary_link:5,unclassified:4.5,residential:4.5,service:3,track:2.5},
- KD={primary:0,primary_link:0,secondary:0,tertiary:0,tertiary_link:1,unclassified:1,residential:1,service:1,track:2},P=[],A=[],I=[];
+ KD={primary:0,primary_link:0,secondary:0,tertiary:0,tertiary_link:1,unclassified:1,residential:1,service:1,track:2},P=[],A=[],I=[],N=[];
  for(const r of D.r){const t=r[0],wd=(W[t]||1.4)/2,kd=KD[t]??3,q=[];for(let k=1;k<r.length;k+=3)q.push([r[k],r[k+1],r[k+2]]);
-  const o=P.length/3;let dd=0;q.forEach((p,k)=>{const a=q[Math.max(0,k-1)],b=q[Math.min(q.length-1,k+1)];let dx=b[0]-a[0],dz=b[1]-a[1];const l=Math.hypot(dx,dz)||1;dx/=l;dz/=l;
-   if(k)dd+=Math.hypot(p[0]-a[0],p[1]-a[1]);P.push(p[0]-dz*wd,p[2],p[1]+dx*wd,p[0]+dz*wd,p[2],p[1]-dx*wd);A.push(dd,-1,kd,dd,1,kd);
+  const o=P.length/3;let dd=0;const e=4;q.forEach((p,k)=>{const a=q[Math.max(0,k-1)],b=q[Math.min(q.length-1,k+1)];let dx=b[0]-a[0],dz=b[1]-a[1];const l=Math.hypot(dx,dz)||1;dx/=l;dz/=l;
+   if(k)dd+=Math.hypot(p[0]-a[0],p[1]-a[1]);P.push(p[0]-dz*wd,p[2]+.2,p[1]+dx*wd,p[0]+dz*wd,p[2]+.2,p[1]-dx*wd);const nv=new THREE.Vector3(hW(p[0]-e,p[1])-hW(p[0]+e,p[1]),2*e,hW(p[0],p[1]-e)-hW(p[0],p[1]+e)).normalize();N.push(nv.x,nv.y,nv.z,nv.x,nv.y,nv.z);A.push(dd,-1,kd,dd,1,kd);
    if(k)I.push(o+2*k-2,o+2*k-1,o+2*k,o+2*k-1,o+2*k+1,o+2*k)})}
- const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('rd',new THREE.Float32BufferAttribute(A,3));g.setIndex(I);
- scene.add(new THREE.Mesh(g,new THREE.ShaderMaterial({uniforms:UN,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
- vertexShader:'attribute vec3 rd;varying vec3 vW,vR;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vR=rd;gl_Position=projectionMatrix*viewMatrix*w;}',
- fragmentShader:NZ+`varying vec3 vW,vR;void main(){float s=abs(vR.y),k=vR.z,g=vn(vW.xz*4.),g2=vn(vW.xz*.7);vec3 c;
- if(k<1.5){c=vec3(.21,.21,.22)*(.8+.35*g)+.04*g2;
-  if(k<.5){if(s>.84&&s<.94)c=vec3(.82);if(s<.06&&fract(vR.x/12.)<.5)c=vec3(.85,.85,.8);}
-  else c=mix(c,vec3(.45,.40,.32),smoothstep(.75,1.,s+.3*(g-.5)));}
- else if(k<2.5){c=vec3(.56,.49,.39)*(.75+.45*g);c*=1.-.3*exp(-pow((s-.55)*7.,2.));c=mix(c,vec3(.30,.40,.17),1.-smoothstep(.05,.22,s+.15*(g2-.5)));}
- else c=vec3(.58,.50,.38)*(.8+.35*g);
- gl_FragColor=vec4(shade(c,vec3(0,1,0),vW),1.);}`})))}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('rd',new THREE.Float32BufferAttribute(A,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));g.setIndex(I);
+ scene.add(new THREE.Mesh(g,new THREE.ShaderMaterial({uniforms:UN,side:THREE.DoubleSide,transparent:true,depthWrite:false,extensions:{derivatives:true},polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
+ vertexShader:'attribute vec3 rd;varying vec3 vW,vR,vN;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vR=rd;vN=normal;gl_Position=projectionMatrix*viewMatrix*w;}',
+ fragmentShader:NZ+`varying vec3 vW,vR,vN;void main(){float s=abs(vR.y),k=vR.z,fw=fwidth(vR.y)*1.5,d=length(vW-cameraPosition),lod=1.-smoothstep(120.,900.,d);
+ float g=mix(.5,vn(vW.xz*2.5),lod),g2=vn(vW.xz*.4);vec3 c;
+ if(k<1.5){c=vec3(.31,.30,.29)*(.92+.16*g)+.03*(g2-.5);
+  if(k<.5){float el=smoothstep(.80-fw,.80,s)-smoothstep(.86,.86+fw,s),cl=(1.-smoothstep(.035,.035+fw,s))*step(fract(vR.x/12.),.375);c=mix(c,vec3(.80,.79,.74),max(el,cl*lod)*.8);}}
+ else if(k<2.5){c=vec3(.63,.57,.47)*(.88+.22*g);c*=1.-.15*exp(-pow((s-.5)*5.,2.));c=mix(c,vec3(.40,.45,.26),(1.-smoothstep(.08,.28,s+.1*(g2-.5)))*.55*lod);}
+ else c=vec3(.60,.53,.41)*(.88+.22*g);
+ float a=1.-smoothstep(k<1.5?.86:.5,1.,s+.12*(g2-.5));
+ gl_FragColor=vec4(shade(c,normalize(vN),vW),a);}`})))}
 // confine comunale Istat
 {const p=[];for(let k=0;k<D.bd.length;k+=3)p.push(D.bd[k],D.bd[k+2],D.bd[k+1]);
  scene.add(new THREE.Line(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(p,3)),new THREE.LineBasicMaterial({color:0xd8362a})))}
@@ -92,8 +109,6 @@ document.getElementById('info').textContent=`${D.b.length} edifici · ${D.r.leng
 addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
 // guida: auto arcade che segue il terreno
-const hW=(x,z)=>{const gx=Math.min(w-1.001,Math.max(0,(x-x0)/S)),gz=Math.min(h-1.001,Math.max(0,(z-z0)/S)),i=gx|0,j=gz|0,fx=gx-i,fz=gz-j;
- return (hAt(i,j)*(1-fx)+hAt(i+1,j)*fx)*(1-fz)+(hAt(i,j+1)*(1-fx)+hAt(i+1,j+1)*fx)*fz};
 const car=new THREE.Group(),paint=new THREE.MeshPhongMaterial({color:0xc1121f,shininess:90}),glass=new THREE.MeshPhongMaterial({color:0x1d2a36,shininess:120});
 const side=(pts,wd,m,bv)=>{const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(p=>new THREE.Vector2(...p))),{depth:wd,bevelEnabled:bv,bevelSize:.06,bevelThickness:.06,bevelSegments:2});g.translate(0,0,-wd/2);g.rotateY(Math.PI/2);return new THREE.Mesh(g,m)};
 car.add(side([[-1.9,.28],[1.88,.28],[1.95,.5],[1.9,.78],[.8,.95],[-1.85,.98],[-1.95,.7]],1.54,paint,true));
@@ -103,7 +118,7 @@ const tire=new THREE.CylinderGeometry(.32,.32,.22,16),rim=new THREE.CylinderGeom
 const tm=new THREE.MeshLambertMaterial({color:0x151515}),rm=new THREE.MeshPhongMaterial({color:0xc9ccd0,shininess:60});
 for(const [x,z] of [[-.8,-1.25],[.8,-1.25],[-.8,1.25],[.8,1.25]]){const t=new THREE.Mesh(tire,tm),r=new THREE.Mesh(rim,rm);t.position.set(x,.32,z);r.position.copy(t.position);car.add(t,r)}
 for(const [z,c] of [[-1.99,0xfff6d8],[1.99,0xd01010]])for(const x of [-.55,.55]){const l=new THREE.Mesh(new THREE.BoxGeometry(.32,.14,.04),new THREE.MeshBasicMaterial({color:c}));l.position.set(x,.68,z);car.add(l)}
-car.visible=false;scene.add(car);
+car.scale.setScalar(.65);car.visible=false;scene.add(car);
 // etichette: frazioni (bianco) e cime/valichi con quota OSM `ele`, fallback quota DEM con "~"
 function lbl(t,x,y,z,font,fill,stroke,sc){const c=document.createElement('canvas'),g=c.getContext('2d');g.font=font;c.width=g.measureText(t).width+24;c.height=56;
  g.font=font;g.lineWidth=6;g.strokeStyle=stroke;g.fillStyle=fill;g.strokeText(t,12,42);g.fillText(t,12,42);
