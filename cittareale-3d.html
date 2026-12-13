@@ -198,7 +198,7 @@ const {OrbitControls}=THREE;
 if(!window.COMUNE)return;
 const {D,OSM}=window.COMUNI[COMUNE];
 {const a=document.createElement('a');a.href='?';a.textContent='Cambia comune';a.style.cssText='display:block;pointer-events:auto;color:inherit';document.querySelector('#hud').appendChild(a)}
-if(D.name){document.title=D.name+' 3D';document.querySelector('#hud b').textContent=D.name+' (RI)'}
+if(D.name){document.title=D.name+' 3D';document.querySelector('#hud b').textContent=D.name+' ('+D.prov+') - '+D.info}
 // export OSM (overpass-turbo, ODbL): fiumi, torrenti, monumenti, castelli... le cime sono già in D.pk
 const {w,h,x0,z0}=D,S=10;
 
