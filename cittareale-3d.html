@@ -793,7 +793,7 @@ addEventListener('resize',resetJoystick);
 const ray=new THREE.Raycaster(),mp=new THREE.Vector2();
 function moveCarTo(clientX,clientY){mp.set(clientX/innerWidth*2-1,-clientY/innerHeight*2+1);ray.setFromCamera(mp,cam);
  const hit=ray.intersectObjects(TER,false)[0];if(!hit)return;car.position.set(hit.point.x,gH(hit.point.x,hit.point.z)+.1,hit.point.z);sp=0;
- if(!(drive||fly){ctl.target.copy(car.position);ctl.update()}}
+ if(!(drive||fly)){ctl.target.copy(car.position);ctl.update()}}
 canvas.addEventListener('dblclick',e=>{if(lastCanvasPointerType!=='touch')moveCarTo(e.clientX,e.clientY)});
 let cYaw=0,cPit=.34,lastM=-9;
 function lookAround(dx,dy){cYaw-=dx*.006;cPit=Math.min(1.3,Math.max(.05,cPit+dy*.004));lastM=clk.elapsedTime}
