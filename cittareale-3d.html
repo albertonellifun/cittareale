@@ -153,6 +153,9 @@ canvas { display: block; touch-action: none; }
 #menu a:hover,#menu a:focus-visible{outline:3px solid #2f6fa8}
 #menu b,#menu span{display:block}
 #menu span{font-size:13px;opacity:.7}
+#touch-hint{transition:opacity .8s ease}
+#touch-hint.is-fading{opacity:0}
+#touch-hint.is-gone{display:none!important}
 </style><body><div id="hud"><b>Cittareale (RI)</b><span id="desktop-help"><br><span id="info"></span><br>Trascina: ruota · Rotella: zoom · Destro: sposta<br><b>G</b>: automobile (frecce/Shift)<br><b>V</b>: aquila (frecce/Shift)</span> <span id="spd"></span></div>
 <button id="drive-toggle" type="button" aria-controls="touch-controls" aria-expanded="false" disabled>Guida</button>
 <div id="webgl-error" role="alert" hidden>Impossibile avviare la mappa 3D. Verifica che il browser supporti WebGL.</div>
@@ -175,6 +178,7 @@ canvas { display: block; touch-action: none; }
 <script src="./three-r151.min.js"></script>
 <script src="./OrbitControls.js"></script>
 <script src="./eagle-model.js"></script>
+<script src="./car-model.js"></script>
 <script src="./comuni.js"></script>
 <script>
 // menu iniziale: senza un ?comune= valido non si caricano i dati e la scena non parte
@@ -621,16 +625,20 @@ document.getElementById('info').textContent=`${D.b.length} edifici · ${D.r.leng
 addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
 // guida: auto arcade che segue il terreno
-const car=new THREE.Group(),paint=new THREE.MeshPhongMaterial({color:0xc1121f,shininess:90}),glass=new THREE.MeshPhongMaterial({color:0x1d2a36,shininess:120});
-const side=(pts,wd,m,bv)=>{const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(p=>new THREE.Vector2(...p))),{depth:wd,bevelEnabled:bv,bevelSize:.06,bevelThickness:.06,bevelSegments:2});g.translate(0,0,-wd/2);g.rotateY(Math.PI/2);return new THREE.Mesh(g,m)};
-car.add(side([[-1.9,.28],[1.88,.28],[1.95,.5],[1.9,.78],[.8,.95],[-1.85,.98],[-1.95,.7]],1.54,paint,true));
-car.add(side([[.75,.93],[.05,1.42],[-1.45,1.45],[-1.82,.97]],1.48,glass,false));
-const roof=new THREE.Mesh(new THREE.BoxGeometry(1.56,.07,1.5),paint);roof.position.set(0,1.47,.7);car.add(roof);
-const tire=new THREE.CylinderGeometry(.32,.32,.22,16),rim=new THREE.CylinderGeometry(.2,.2,.24,10);tire.rotateZ(Math.PI/2);rim.rotateZ(Math.PI/2);
-const tm=new THREE.MeshLambertMaterial({color:0x151515}),rm=new THREE.MeshPhongMaterial({color:0xc9ccd0,shininess:60});
-for(const [x,z] of [[-.8,-1.25],[.8,-1.25],[-.8,1.25],[.8,1.25]]){const t=new THREE.Mesh(tire,tm),r=new THREE.Mesh(rim,rm);t.position.set(x,.32,z);r.position.copy(t.position);car.add(t,r)}
-for(const [z,c] of [[-1.99,0xfff6d8],[1.99,0xd01010]])for(const x of [-.55,.55]){const l=new THREE.Mesh(new THREE.BoxGeometry(.32,.14,.04),new THREE.MeshBasicMaterial({color:c}));l.position.set(x,.68,z);car.add(l)}
-car.scale.setScalar(.65);scene.add(car);
+// modello: Fiat 500 da car-model.js (colori per vertice; ruote a parte per farle girare). 2,6 m, muso verso -z, origine a terra al centro
+const car=new THREE.Group(),carWheels=[];
+{const bytes=k=>Uint8Array.from(atob(CAR_MODEL[k]),c=>c.charCodeAt(0)),
+  geo=(p,n,c,i)=>{const g=new THREE.BufferGeometry();
+   g.setAttribute('position',new THREE.BufferAttribute(Float32Array.from(new Int16Array(bytes(p).buffer),v=>v/1000),3));
+   g.setAttribute('normal',new THREE.BufferAttribute(new Int8Array(bytes(n).buffer),3,true));
+   g.setAttribute('color',new THREE.BufferAttribute(bytes(c),3,true));
+   g.setIndex(new THREE.BufferAttribute(new Uint16Array(bytes(i).buffer),1));return g},
+  mat=new THREE.MeshPhongMaterial({vertexColors:true,shininess:70,specular:0x2a2a2a}),
+  wR=geo('wp','wn','wc','wi'),wL=wR.clone().rotateY(Math.PI); // ruota destra (lato esterno +x) e sinistra (specchiata)
+  car.add(new THREE.Mesh(geo('p','n','c','i'),mat));
+  for(const [x,y,z] of CAR_MODEL.wheels){const m=new THREE.Mesh(x<0?wL:wR,mat);m.position.set(x/1000,y/1000,z/1000);car.add(m);carWheels.push(m)}}
+const spinWheels=ds=>{for(const m of carWheels)m.rotation.x-=ds/(CAR_MODEL.wr/1000)}; // ds = metri percorsi
+scene.add(car);
 // etichette: frazioni (bianco) e cime/valichi con quota OSM `ele`, fallback quota DEM con "~"
 function lbl(t,x,y,z,font,fill,stroke,sc){const c=document.createElement('canvas'),g=c.getContext('2d');g.font=font;c.width=g.measureText(t).width+24;c.height=56;
  g.font=font;g.lineWidth=6;g.strokeStyle=stroke;g.fillStyle=fill;g.strokeText(t,12,42);g.fillText(t,12,42);
@@ -700,6 +708,7 @@ function setFly(active){
     eagle.pos.set(from.x,gH(from.x,from.z)+120,from.z);
   }
   clearTouchInputs();
+  if(active)hideTouchHint();
   fly=active;bird.visible=active;
   document.body.classList.toggle('flying',active);
     syncDriveToggle();
@@ -749,8 +758,42 @@ function setDrive(active,centerOnCar=true){
   cam.updateProjectionMatrix();
   ctl.enabled=!active;
   spd.textContent='';
-  if(!active&&centerOnCar){ctl.target.copy(car.position);ctl.update()}
+  if(active&&!hintDriveShown){hintDriveShown=true;showTouchHint()}
+  if(!active&&centerOnCar)enterMapView();
 }
+
+// ===== Camera mappa: mai sotto il terreno =====
+// Prima, uscendo dalla guida, la camera restava a ~2,5 m dall'auto (quasi a livello del suolo) e con il near plane a 5 m
+// il terreno veniva tagliato e attraversato. Ora la camera sale dietro l'auto con una transizione, e in modalità mappa
+// (e dopo il volo d'aquila) viene tenuta sempre almeno CAM_CLEAR metri sopra il terreno.
+const CAM_CLEAR=10;
+function keepCamAboveGround(){
+  const p=cam.position,m=Math.max(hT(p.x,p.z),gH(p.x,p.z))+CAM_CLEAR;
+  if(p.y<m){p.y=m;cam.lookAt(ctl.target)}
+}
+function enterMapView(){
+  const c=car.position,el=.62,d=160, // elevazione (rad, ~36°) e distanza (m) della vista mappa
+        from=cam.position.clone(),to=new THREE.Vector3(c.x+Math.sin(yaw)*d*Math.cos(el),c.y+d*Math.sin(el),c.z+Math.cos(yaw)*d*Math.cos(el));
+  from.y=Math.max(from.y,Math.max(hT(from.x,from.z),gH(from.x,from.z))+CAM_CLEAR);
+  ctl.target.copy(c);
+  const t0=performance.now(),step=now=>{
+    const p=Math.min(1,(now-t0)/800),e=1-Math.pow(1-p,3);
+    cam.position.lerpVectors(from,to,e);ctl.update();keepCamAboveGround();
+    flyAnim=p<1?requestAnimationFrame(step):null};
+  if(flyAnim!==null)cancelAnimationFrame(flyAnim);
+  flyAnim=requestAnimationFrame(step);
+}
+// se l'utente prende in mano la camera durante una transizione/volo, l'animazione si interrompe
+for(const ev of ['pointerdown','wheel'])canvas.addEventListener(ev,()=>{if(flyAnim!==null&&!drive&&!fly){cancelAnimationFrame(flyAnim);flyAnim=null}},{passive:true});
+
+// ===== Helper touch: visibile qualche secondo (in mappa all'avvio, in guida la prima volta) e poi svanisce =====
+const touchHint=document.getElementById('touch-hint'),HINT_MS=8000;
+let hintTimer=0,hintGone=0,hintDriveShown=false,hintArmed=false;
+function showTouchHint(){
+  clearTimeout(hintTimer);clearTimeout(hintGone);touchHint.classList.remove('is-fading','is-gone');
+  hintTimer=setTimeout(()=>{touchHint.classList.add('is-fading');hintGone=setTimeout(()=>touchHint.classList.add('is-gone'),800)},HINT_MS);
+}
+function hideTouchHint(){clearTimeout(hintTimer);clearTimeout(hintGone);touchHint.classList.add('is-gone')}
 driveToggle.disabled=false;
 driveToggle.addEventListener('click',()=>{
   if(!matchMedia('(max-width: 1050px), (pointer: coarse)').matches){setDrive(!drive);return}
@@ -837,7 +880,7 @@ function driveStep(dt){const k=c=>keys[c],fw=k('ArrowUp'),bk=k('ArrowDown'),vmax
  const ty=(hf+hb)/2+.1,ky=1-Math.exp(-12*dt),ka=1-Math.exp(-8*dt),rot=car.rotation;
  let y=car.position.y+Math.tan(rot.x)*sp*dt; // anticipa la pendenza: niente ritardo in salita
  y=Math.abs(ty-y)>3?ty:y+(ty-y)*ky;
- car.position.set(x,y,z);rot.set(rot.x+(Math.atan2(hf-hb,2.8)-rot.x)*ka,yaw,rot.z+(Math.atan2(hr-hl,1.8)-rot.z)*ka,'YXZ');
+ car.position.set(x,y,z);spinWheels(sp*dt);rot.set(rot.x+(Math.atan2(hf-hb,2.8)-rot.x)*ka,yaw,rot.z+(Math.atan2(hr-hl,1.8)-rot.z)*ka,'YXZ');
  if(clk.elapsedTime-lastM>2){const kk=1-Math.exp(-2*dt);cYaw-=cYaw*kk;cPit+=(.34-cPit)*kk}
  const ca=yaw+cYaw,cd=CAM_DIST;des.set(x+Math.sin(ca)*cd*Math.cos(cPit),car.position.y+cd*Math.sin(cPit),z+Math.cos(ca)*cd*Math.cos(cPit));{const by=car.position.y+1.5;for(let t=.25;t<=1;t+=.25){const th=gH(x+(des.x-x)*t,z+(des.z-z)*t)+1;if(by+(des.y-by)*t<th)des.y=by+(th-by)/t}} // alza la camera se un rilievo copre l'auto
  cam.position.lerp(des,1-Math.exp(-4*dt));cam.position.y=Math.max(cam.position.y,gH(cam.position.x,cam.position.z)+1.5);
@@ -1077,7 +1120,7 @@ renderer.setAnimationLoop(()=>{
 
     if (fly) flyStep(dt);
     else if (drive) driveStep(dt);
-    else ctl.update();
+    else { ctl.update(); keepCamAboveGround(); }
 
     UN.time.value += dt;
     waterTex.offset.y -= dt*.25; // scorrimento corrente (le way OSM sono orientate a valle)
@@ -1090,6 +1133,7 @@ renderer.setAnimationLoop(()=>{
 
     sky.position.copy(cam.position);
     renderer.render(scene, cam);
+    if (!hintArmed) { hintArmed = true; showTouchHint(); } // il timer parte dal primo frame disegnato, non dal caricamento
 });
 })();
 </script></body></html>
