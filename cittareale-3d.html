@@ -494,39 +494,54 @@ function tri(B,ps,uv,c,want){tA.subVectors(ps[1],ps[0]);tB.subVectors(ps[2],ps[0
  for(let i=0;i<3;i++){B.P.push(ps[i].x,ps[i].y,ps[i].z);B.N.push(tN.x,tN.y,tN.z);B.T.push(uv[i][0],uv[i][1]);B.C.push(c.r,c.g,c.b);B.F.push(-1,-1,0,0)}}
 const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,[p[0],p[2],p[3]],[uv[0],uv[2],uv[3]],c,w)};
 
-{const bins=[roofT,plasterT].map(map=>({map,P:[],N:[],T:[],C:[],F:[]}));
- for(const b of D.b){const pts=[];for(let k=11;k<b.length;k+=2)pts.push(new THREE.Vector2(b[k],-b[k+1]));
-  const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts),{depth:b[1],bevelEnabled:false});g.rotateX(-Math.PI/2);g.translate(0,b[0],0);
-  const p=g.attributes.position.array,n=g.attributes.normal.array,uv=g.attributes.uv.array,wc=houseColor(b),rl=.8+rnd()*.25,
+{
+ const bins=[roofT,plasterT].map(map=>({map,P:[],N:[],T:[],C:[],F:[]}));
+ for(const b of D.b){
+   const pts=[];for(let k=11;k<b.length;k+=2)pts.push(new THREE.Vector2(b[k],-b[k+1]));
+   const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts),{depth:b[1],bevelEnabled:false});g.rotateX(-Math.PI/2);g.translate(0,b[0],0);
+   const p=g.attributes.position.array,n=g.attributes.normal.array,uv=g.attributes.uv.array,wc=houseColor(b),rl=.8+rnd()*.25,
    rc=new THREE.Color(rl,rl*(.92+rnd()*.06),rl*.9),W=bins[1];
-  const floors=Math.max(1,Math.round(b[1]/3)),fh=b[1]/floors;
-  for(let t=0;t<p.length;t+=9){if(Math.abs(n[t+1])>.5)continue;
-   // Ogni facciata ha un numero intero di finestre e ogni piano (circa 3 m) una fila completa.
-   const s=[0,3,6].map(v=>p[t+v]*n[t+2]-p[t+v+2]*n[t]),lo=Math.min(...s),hi=Math.max(...s),len=hi-lo,cols=Math.max(1,Math.round(len/5));
-   const ia=3*s.indexOf(lo),ib=3*s.indexOf(hi),sx=p[t+ia],sz=p[t+ia+2],qx=p[t+ib],qz=p[t+ib+2],ga=hT(sx,sz),gb=hT(qx,qz);
-   let dev=0;for(let k=1;k<8;k++){const q=k/8;dev=Math.max(dev,hT(sx+(qx-sx)*q,sz+(qz-sz)*q)-(ga+(gb-ga)*q))}
-   const g0=(ga+dev+.15-b[0])/fh,gs=(gb-ga)/fh/cols;
-   for(let v=0;v<3;v++){const o=t+3*v,u=(t/3+v)*2;W.P.push(p[o],p[o+1],p[o+2]);W.N.push(n[o],n[o+1],n[o+2]);W.T.push(uv[u],uv[u+1]);W.C.push(wc.r,wc.g,wc.b);
-    W.F.push(len>0?(s[v]-lo)/len*cols:0,(p[o+1]-b[0])/b[1]*floors,g0,gs)}}g.dispose();
+   const floors=Math.max(1,Math.round(b[1]/3)),fh=b[1]/floors;
+   for(let t=0;t<p.length;t+=9){
+     if(Math.abs(n[t+1])>.5)continue;
+     // Ogni facciata ha un numero intero di finestre e ogni piano (circa 3 m) una fila completa.
+     const s=[0,3,6].map(v=>p[t+v]*n[t+2]-p[t+v+2]*n[t]),lo=Math.min(...s),hi=Math.max(...s),len=hi-lo,cols=Math.max(1,Math.round(len/5));
+     const ia=3*s.indexOf(lo),ib=3*s.indexOf(hi),sx=p[t+ia],sz=p[t+ia+2],qx=p[t+ib],qz=p[t+ib+2],ga=hT(sx,sz),gb=hT(qx,qz);
+     let dev=0;
+     for(let k=1;k<8;k++){
+       const q=k/8;dev=Math.max(dev,hT(sx+(qx-sx)*q,sz+(qz-sz)*q)-(ga+(gb-ga)*q))
+     }
+     const g0=(ga+dev+.15-b[0])/fh,gs=(gb-ga)/fh/cols;
+     for(let v=0;v<3;v++){
+       const o=t+3*v,u=(t/3+v)*2;W.P.push(p[o],p[o+1],p[o+2]);W.N.push(n[o],n[o+1],n[o+2]);W.T.push(uv[u],uv[u+1]);W.C.push(wc.r,wc.g,wc.b);
+       W.F.push(len>0?(s[v]-lo)/len*cols:0,(p[o+1]-b[0])/b[1]*floors,g0,gs)
+	 }
+   }
+   g.dispose();
  
-  /* 
-  const [,,,ax,az,bx,bz,cx,cz,dx,dz]=b;
-  const ey=b[0]+b[1],rects=roofRects(b);
-  if(rects)for(const [q,r] of rects){const [A,Bp,Cp,Dp]=q.map(v=>V(v[0],ey,v[1])),rise=r??b[2];
-    const R1=V((A.x+Dp.x)/2,ey+rise,(A.z+Dp.z)/2),R2=V((Bp.x+Cp.x)/2,ey+rise,(Bp.z+Cp.z)/2),u=R2.clone().sub(R1).setY(0).normalize(),n1=V(A.x-R1.x,0,A.z-R1.z),hw=n1.length();n1.normalize();
-  const sl=rise/hw,o=.45,oe=.3,n2=n1.clone().negate(),ex=(q,nn,sg)=>q.clone().addScaledVector(nn,o).addScaledVector(u,sg*oe).addScaledVector(UP,-o*sl);
-  const R1e=R1.clone().addScaledVector(u,-oe),R2e=R2.clone().addScaledVector(u,oe),L=R1e.distanceTo(R2e),sv=(hw+o)*Math.sqrt(1+sl*sl);
-  quad(bins[0],[ex(A,n1,-1),ex(Bp,n1,1),R2e,R1e],[[0,sv],[L,sv],[L,0],[0,0]],rc,UP);
-  quad(bins[0],[ex(Cp,n2,1),ex(Dp,n2,-1),R1e,R2e],[[L,sv],[0,sv],[0,0],[L,0]],rc,UP);
-  tri(W,[Dp,A,R1],[[0,0],[2*hw,0],[hw,rise]],wc,u.clone().negate());tri(W,[Bp,Cp,R2],[[0,0],[2*hw,0],[hw,rise]],wc,u)}
-    else { // copertura piana per impronte non rettangolari
-   const triangles=THREE.ShapeUtils.triangulateShape(pts,[]);
-   for(const f of triangles){const a=pts[f[0]],b=pts[f[1]],c=pts[f[2]];
-    tri(bins[0],[V(a.x,ey,-a.y),V(b.x,ey,-b.y),V(c.x,ey,-c.y)],[[a.x,a.y],[b.x,b.y],[c.x,c.y]],rc,UP)}
-  }}
- */
+   const [,,,ax,az,bx,bz,cx,cz,dx,dz]=b;
+   const ey=b[0]+b[1],rects=roofRects(b);
+   if(rects){
+     for(const [q,r] of rects){
+       const [A,Bp,Cp,Dp]=q.map(v=>V(v[0],ey,v[1])),rise=r??b[2];
+       const R1=V((A.x+Dp.x)/2,ey+rise,(A.z+Dp.z)/2),R2=V((Bp.x+Cp.x)/2,ey+rise,(Bp.z+Cp.z)/2),u=R2.clone().sub(R1).setY(0).normalize(),n1=V(A.x-R1.x,0,A.z-R1.z),hw=n1.length();n1.normalize();
+       const sl=rise/hw,o=.45,oe=.3,n2=n1.clone().negate(),ex=(q,nn,sg)=>q.clone().addScaledVector(nn,o).addScaledVector(u,sg*oe).addScaledVector(UP,-o*sl);
+       const R1e=R1.clone().addScaledVector(u,-oe),R2e=R2.clone().addScaledVector(u,oe),L=R1e.distanceTo(R2e),sv=(hw+o)*Math.sqrt(1+sl*sl);
+       quad(bins[0],[ex(A,n1,-1),ex(Bp,n1,1),R2e,R1e],[[0,sv],[L,sv],[L,0],[0,0]],rc,UP);
+       quad(bins[0],[ex(Cp,n2,1),ex(Dp,n2,-1),R1e,R2e],[[L,sv],[0,sv],[0,0],[L,0]],rc,UP);
+       tri(W,[Dp,A,R1],[[0,0],[2*hw,0],[hw,rise]],wc,u.clone().negate());tri(W,[Bp,Cp,R2],[[0,0],[2*hw,0],[hw,rise]],wc,u)
+	   }
+   } else { // copertura piana per impronte non rettangolari
+     const triangles=THREE.ShapeUtils.triangulateShape(pts,[]);
+     for(const f of triangles){
+ 	   const a=pts[f[0]],b=pts[f[1]],c=pts[f[2]];
+       tri(bins[0],[V(a.x,ey,-a.y),V(b.x,ey,-b.y),V(c.x,ey,-c.y)],[[a.x,a.y],[b.x,b.y],[c.x,c.y]],rc,UP)
+	 }
+   }
+ }
+
  
- 
+ /*
  const [b0,bh,rise,ax,az,bx,bz,cx,cz,dx,dz]=b,ey=b0+bh,A=V(ax,ey,az),Bp=V(bx,ey,bz),Cp=V(cx,ey,cz),Dp=V(dx,ey,dz);
  const R1=V((ax+dx)/2,ey+rise,(az+dz)/2),R2=V((bx+cx)/2,ey+rise,(bz+cz)/2),u=V(bx-ax,0,bz-az).normalize(),n1=V(ax-dx,0,az-dz),hw=n1.length()/2;n1.normalize();
  const sl=rise/hw,o=.45,oe=.3,n2=n1.clone().negate(),ex=(q,nn,sg)=>q.clone().addScaledVector(nn,o).addScaledVector(u,sg*oe).addScaledVector(UP,-o*sl);
@@ -534,7 +549,7 @@ const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,
  quad(bins[0],[ex(A,n1,-1),ex(Bp,n1,1),R2e,R1e],[[0,sv],[L,sv],[L,0],[0,0]],rc,UP);
  quad(bins[0],[ex(Cp,n2,1),ex(Dp,n2,-1),R1e,R2e],[[L,sv],[0,sv],[0,0],[L,0]],rc,UP);
  tri(W,[Dp,A,R1],[[0,0],[2*hw,0],[hw,rise]],wc,u.clone().negate());tri(W,[Bp,Cp,R2],[[0,0],[2*hw,0],[hw,rise]],wc,u)}
-
+ */
  
  for(const B of bins){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(B.P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(B.N,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(B.T,2));g.setAttribute('color',new THREE.Float32BufferAttribute(B.C,3));
@@ -640,7 +655,8 @@ addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProje
 // guida: auto arcade che segue il terreno
 // modello: Fiat 500 da car-model.js (colori per vertice; ruote a parte per farle girare). 2,6 m, muso verso -z, origine a terra al centro
 const car=new THREE.Group(),carWheels=[];
-{const bytes=k=>Uint8Array.from(atob(CAR_MODEL[k]),c=>c.charCodeAt(0)),
+{
+  const bytes=k=>Uint8Array.from(atob(CAR_MODEL[k]),c=>c.charCodeAt(0)),
   geo=(p,n,c,i)=>{const g=new THREE.BufferGeometry();
    g.setAttribute('position',new THREE.BufferAttribute(Float32Array.from(new Int16Array(bytes(p).buffer),v=>v/1000),3));
    g.setAttribute('normal',new THREE.BufferAttribute(new Int8Array(bytes(n).buffer),3,true));
@@ -649,9 +665,16 @@ const car=new THREE.Group(),carWheels=[];
   mat=new THREE.MeshPhongMaterial({vertexColors:true,shininess:70,specular:0x2a2a2a}),
   wR=geo('wp','wn','wc','wi'),wL=wR.clone().rotateY(Math.PI); // ruota destra (lato esterno +x) e sinistra (specchiata)
   car.add(new THREE.Mesh(geo('p','n','c','i'),mat));
-  for(const [x,y,z] of CAR_MODEL.wheels){const m=new THREE.Mesh(x<0?wL:wR,mat);m.position.set(x/1000,y/1000,z/1000);car.add(m);carWheels.push(m)}}
+  for(const [x,y,z] of CAR_MODEL.wheels){
+    const m=new THREE.Mesh(x<0?wL:wR,mat);
+	m.position.set(x/1000,y/1000,z/1000);
+	car.add(m);
+	carWheels.push(m)
+  }
+}
 const spinWheels=ds=>{for(const m of carWheels)m.rotation.x-=ds/(CAR_MODEL.wr/1000)}; // ds = metri percorsi
-scene.add(car);
+car.scale.setScalar(.80); scene.add(car);
+
 // etichette: frazioni (bianco) e cime/valichi con quota OSM `ele`, fallback quota DEM con "~"
 function lbl(t,x,y,z,font,fill,stroke,sc){const c=document.createElement('canvas'),g=c.getContext('2d');g.font=font;c.width=g.measureText(t).width+24;c.height=56;
  g.font=font;g.lineWidth=6;g.strokeStyle=stroke;g.fillStyle=fill;g.strokeText(t,12,42);g.fillText(t,12,42);
