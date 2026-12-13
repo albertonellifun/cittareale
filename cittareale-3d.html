@@ -471,10 +471,15 @@ const UP=new THREE.Vector3(0,1,0),tA=new THREE.Vector3(),tB=new THREE.Vector3(),
 
 // intonaco neutro: il colore di ogni casa arriva dai vertici
 const plasterT=tex(g=>{g.fillStyle='#fbfbf9';g.fillRect(0,0,256,256);for(let i=0;i<3000;i++){g.fillStyle=`rgba(0,0,0,${rnd()*.05})`;g.fillRect(rnd()*256,rnd()*256,3,3)}},3);
-// colore deterministico dalla posizione: 50% bianco, 10% ciascuno per gli altri
-const PAL=[0xffffff,0xc4c4c2,0xf1dc92,0xd9c2a0,0xc3ddb8,0xbcd9ee].map(c=>new THREE.Color(c));
-function houseColor(b){let n=Math.imul(Math.round(b[11]*10),73856093)^Math.imul(Math.round(b[12]*10),19349663);
- n=Math.imul(n^(n>>>13),0x5bd1e995);const u=((n^(n>>>15))>>>0)%10;return PAL[u<5?0:u-4]}
+// colore deterministico dalla posizione: 14 tinte equiprobabili (4 bianchi, 2 azzurri, 2 gialli, 2 verdi, 2 marroni chiari, 2 grigi)
+const PAL=[0xffffff,0xf4efe4,
+		   0xbcd9ee,0xcce9fe,
+		   0xfafafa,0xf0f0f0,
+		   0xf1dc92,0xe8c468,
+		   0xc3ddb8,0xa3c293,
+		   0xd9c2a0,0xc4a47c,
+		   0xc4c4c2,0xa3a5a6].map(c=>new THREE.Color(c));function houseColor(b){let n=Math.imul(Math.round(b[11]*10),73856093)^Math.imul(Math.round(b[12]*10),19349663);
+ n=Math.imul(n^(n>>>13),0x5bd1e995);return PAL[((n^(n>>>15))>>>0)%PAL.length]}
 // rettangoli da coprire con un tetto: [[A,B,C,D],colmo] (AB = lato lungo). null = pianta irregolare
 function roofRects(b){
  const [,,,ax,az,bx,bz]=b,L=Math.hypot(bx-ax,bz-az)||1,ex=(bx-ax)/L,ez=(bz-az)/L,P=[];
@@ -493,6 +498,39 @@ function tri(B,ps,uv,c,want){tA.subVectors(ps[1],ps[0]);tB.subVectors(ps[2],ps[0
  if(tN.dot(want)<0){ps=[ps[0],ps[2],ps[1]];uv=[uv[0],uv[2],uv[1]];tN.negate()}
  for(let i=0;i<3;i++){B.P.push(ps[i].x,ps[i].y,ps[i].z);B.N.push(tN.x,tN.y,tN.z);B.T.push(uv[i][0],uv[i][1]);B.C.push(c.r,c.g,c.b);B.F.push(-1,-1,0,0)}}
 const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,[p[0],p[2],p[3]],[uv[0],uv[2],uv[3]],c,w)};
+
+// true se il contorno si auto-interseca (gronda da scartare)
+function selfCross(P){const c=(a,b,p)=>(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]),n=P.length;
+ for(let i=0;i<n;i++)for(let j=i+2;j<n;j++){if(!i&&j===n-1)continue;const a=P[i],b=P[i+1],d=P[j],e=P[(j+1)%n];
+  if(c(a,b,d)*c(a,b,e)<0&&c(d,e,a)*c(d,e,b)<0)return true}return false}
+// pianta irregolare: sempre e solo 2 falde piane, colmo parallelo al lato lungo del rettangolo orientato;
+// i muri salgono fino a incontrare il tetto
+function irregularRoof(R,W,pts,b,ey,rc,wc){
+ const P=pts.filter((p,i)=>{const q=pts[(i+1)%pts.length];return Math.hypot(p[0]-q[0],p[1]-q[1])>.05}),n=P.length;
+ if(n<3)return;
+ const [,,,ax,az,bx,bz,cx,cz]=b;let ux=bx-ax,uz=bz-az;
+ if(Math.hypot(cx-bx,cz-bz)>Math.hypot(ux,uz)){ux=cx-bx;uz=cz-bz}
+ const l=Math.hypot(ux,uz)||1;ux/=l;uz/=l;
+ const side=p=>p[1]*ux-p[0]*uz,ss=P.map(side),lo=Math.min(...ss),hi=Math.max(...ss),half=(hi-lo)/2||1,sl=Math.min(.38,3.5/half);
+ const s=p=>side(p)-(lo+hi)/2,H=p=>ey+(half-Math.abs(s(p)))*sl;
+ const cut=(a,c)=>{const t=s(a)/(s(a)-s(c));return [a[0]+(c[0]-a[0])*t,a[1]+(c[1]-a[1])*t]};
+ const sg=Math.sign(P.reduce((t,p,i)=>{const q=P[(i+1)%n];return t+p[0]*q[1]-q[0]*p[1]},0))||1;
+ const N=P.map((p,i)=>{const q=P[(i+1)%n],dx=q[0]-p[0],dz=q[1]-p[1],d=Math.hypot(dx,dz);return [sg*dz/d,-sg*dx/d]});
+ // gronda sporgente di 35 cm
+ let E=P.map((p,i)=>{const a=N[(i+n-1)%n],c=N[i],k=.35/Math.max(.4,1+a[0]*c[0]+a[1]*c[1]);return [p[0]+(a[0]+c[0])*k,p[1]+(a[1]+c[1])*k]});
+ if(selfCross(E))E=P;
+ for(const f of THREE.ShapeUtils.triangulateShape(E.map(p=>new THREE.Vector2(p[0],p[1])),[])){
+  const T=f.map(i=>E[i]);
+  for(const k of [1,-1]){ // ogni triangolo viene tagliato sul colmo
+   const Q=[];T.forEach((a,i)=>{const c=T[(i+1)%3];if(k*s(a)>=0)Q.push(a);if(s(a)*s(c)<0)Q.push(cut(a,c))});
+   for(let i=1;i+1<Q.length;i++){const t=[Q[0],Q[i],Q[i+1]];
+    tri(R,t.map(p=>V(p[0],H(p),p[1])),t.map(p=>[p[0]*ux+p[1]*uz,Math.abs(s(p))*Math.sqrt(1+sl*sl)]),rc,UP)}}}
+ P.forEach((a,i)=>{const c=P[(i+1)%n],e=s(a)*s(c)<0?[a,cut(a,c),c]:[a,c],out=V(N[i][0],0,N[i][1]);
+  for(let k=0;k+1<e.length;k++){const p=e[k],q=e[k+1],d=Math.hypot(q[0]-p[0],q[1]-p[1]),hp=H(p)-ey,hq=H(q)-ey,
+   A=V(p[0],ey,p[1]),B=V(q[0],ey,q[1]),C=V(q[0],ey+hq,q[1]),D=V(p[0],ey+hp,p[1]);
+   if(hq>.01)tri(W,[A,B,C],[[0,0],[d,0],[d,hq]],wc,out);
+   if(hp>.01)tri(W,[A,C,D],[[0,0],[d,hq],[0,hp]],wc,out)}})}
+
 
 {
  const bins=[roofT,plasterT].map(map=>({map,P:[],N:[],T:[],C:[],F:[]}));
@@ -531,16 +569,9 @@ const quad=(B,p,uv,c,w)=>{tri(B,[p[0],p[1],p[2]],[uv[0],uv[1],uv[2]],c,w);tri(B,
        quad(bins[0],[ex(Cp,n2,1),ex(Dp,n2,-1),R1e,R2e],[[L,sv],[0,sv],[0,0],[L,0]],rc,UP);
        tri(W,[Dp,A,R1],[[0,0],[2*hw,0],[hw,rise]],wc,u.clone().negate());tri(W,[Bp,Cp,R2],[[0,0],[2*hw,0],[hw,rise]],wc,u)
 	   }
-   } else { // copertura piana per impronte non rettangolari
-     const triangles=THREE.ShapeUtils.triangulateShape(pts,[]);
-     for(const f of triangles){
- 	   const a=pts[f[0]],b=pts[f[1]],c=pts[f[2]];
-       tri(bins[0],[V(a.x,ey,-a.y),V(b.x,ey,-b.y),V(c.x,ey,-c.y)],[[a.x,a.y],[b.x,b.y],[c.x,c.y]],rc,UP)
-	 }
-   }
+   } else irregularRoof(bins[0],W,pts.map(p=>[p.x,-p.y]),b,ey,rc,wc);
  }
 
- 
  /*
  const [b0,bh,rise,ax,az,bx,bz,cx,cz,dx,dz]=b,ey=b0+bh,A=V(ax,ey,az),Bp=V(bx,ey,bz),Cp=V(cx,ey,cz),Dp=V(dx,ey,dz);
  const R1=V((ax+dx)/2,ey+rise,(az+dz)/2),R2=V((bx+cx)/2,ey+rise,(bz+cz)/2),u=V(bx-ax,0,bz-az).normalize(),n1=V(ax-dx,0,az-dz),hw=n1.length()/2;n1.normalize();
@@ -673,7 +704,7 @@ const car=new THREE.Group(),carWheels=[];
   }
 }
 const spinWheels=ds=>{for(const m of carWheels)m.rotation.x-=ds/(CAR_MODEL.wr/1000)}; // ds = metri percorsi
-car.scale.setScalar(.80); scene.add(car);
+car.scale.setScalar(.75); scene.add(car);
 
 // etichette: frazioni (bianco) e cime/valichi con quota OSM `ele`, fallback quota DEM con "~"
 function lbl(t,x,y,z,font,fill,stroke,sc){const c=document.createElement('canvas'),g=c.getContext('2d');g.font=font;c.width=g.measureText(t).width+24;c.height=56;
@@ -734,14 +765,14 @@ function syncDriveToggle(){
 }
 function setFly(active){
   if(fly===active)return;
-  const from=drive?car.position:ctl.target;
+  const wasDrive=drive,from=wasDrive?car.position:ctl.target;
   if(active){
     setDrive(false,false);
     if(flyAnim!==null){cancelAnimationFrame(flyAnim);flyAnim=null}
     cam.getWorldDirection(des);
-        eagle.yaw=camYaw=Math.atan2(-des.x,-des.z);eagle.pitch=eagle.roll=camPitch=0;
+        eagle.yaw=camYaw=wasDrive?yaw:Math.atan2(-des.x,-des.z); // dalla guida: stessa direzione dell'autoeagle.pitch=eagle.roll=camPitch=0;
     cYaw=0;cPit=.34;lastM=clk.elapsedTime;
-    eagle.pos.set(from.x,gH(from.x,from.z)+120,from.z);
+    eagle.pos.set(from.x,gH(from.x,from.z)+(wasDrive?40:120),from.z);
   }
   clearTouchInputs();
   if(active)hideTouchHint();
@@ -752,6 +783,8 @@ function setFly(active){
   cam.fov=active?62:50;cam.near=active?1:5;cam.updateProjectionMatrix();
   if(!active){ // torna alla mappa guardando il punto sotto l'aquila
     const {x,z}=eagle.pos,y=hT(x,z);
+    // l'auto si porta sotto l'aquila, ferma e con la stessa direzione
+    yaw=eagle.yaw;sp=0;cYaw=0;cPit=.34;car.position.set(x,gH(x,z)+.1,z);car.rotation.set(0,yaw,0,'YXZ');
     ctl.target.set(x,y,z);cam.position.set(x+Math.sin(eagle.yaw)*300,y+250,z+Math.cos(eagle.yaw)*300);ctl.update();spd.textContent='';
   }
 }
