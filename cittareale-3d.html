@@ -728,7 +728,7 @@ function flyStep(dt){
   if(eyes){cam.position.copy(p);cam.rotation.set(viewPitch-.15,viewYaw,e.roll*.6,'YXZ')}
   else{ // inseguimento: si ammorbidisce solo la direzione, così la distanza resta fissa anche ad alta velocità
     const f=1-Math.exp(-4*dt);camYaw+=(e.yaw-camYaw)*f;camPitch+=(e.pitch-camPitch)*f;
-    const d=Math.min(9,5/Math.min(1,cam.aspect*1.2)),cp=Math.cos(viewPitch);
+    const d=Math.min(9,5/Math.min(1,cam.aspect*1.2)),cp=Math.cos(viewPitch);//distanza aquila camera
     cam.position.set(p.x+Math.sin(viewYaw)*cp*d,p.y-Math.sin(viewPitch)*d+d*.32,p.z+Math.cos(viewYaw)*cp*d);
     cam.lookAt(p.x,p.y+.35,p.z);
   }
@@ -793,7 +793,7 @@ addEventListener('resize',resetJoystick);
 const ray=new THREE.Raycaster(),mp=new THREE.Vector2();
 function moveCarTo(clientX,clientY){mp.set(clientX/innerWidth*2-1,-clientY/innerHeight*2+1);ray.setFromCamera(mp,cam);
  const hit=ray.intersectObjects(TER,false)[0];if(!hit)return;car.position.set(hit.point.x,gH(hit.point.x,hit.point.z)+.1,hit.point.z);sp=0;
- if(!drive){ctl.target.copy(car.position);ctl.update()}}
+ if(!(drive||fly){ctl.target.copy(car.position);ctl.update()}}
 canvas.addEventListener('dblclick',e=>{if(lastCanvasPointerType!=='touch')moveCarTo(e.clientX,e.clientY)});
 let cYaw=0,cPit=.34,lastM=-9;
 function lookAround(dx,dy){cYaw-=dx*.006;cPit=Math.min(1.3,Math.max(.05,cPit+dy*.004));lastM=clk.elapsedTime}
@@ -803,13 +803,13 @@ canvas.addEventListener('pointerdown',e=>{
   if(e.pointerType!=='touch')return;
   canvasTouches.add(e.pointerId);
   if(canvasTouches.size!==1){gesture=lastTap=null;return}
-  if(drive)canvas.setPointerCapture(e.pointerId);
+  if(drive||fly)canvas.setPointerCapture(e.pointerId);
   gesture={id:e.pointerId,x:e.clientX,y:e.clientY,time:performance.now()};
 });
 canvas.addEventListener('pointermove',e=>{
   if(gesture?.id!==e.pointerId)return;
   const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
-  if(drive){lookAround(dx,dy);gesture.x=e.clientX;gesture.y=e.clientY}
+  if(drive||fly){lookAround(dx,dy);gesture.x=e.clientX;gesture.y=e.clientY}
   else if(Math.hypot(dx,dy)>12)gesture=lastTap=null;
 });
 function endCanvasTouch(e){
