@@ -175,7 +175,7 @@ canvas { display: block; touch-action: none; }
 
 <!-- fix barra di ricerca -->
 <div id="search-box">
-  <input id="search-input" type="text" aria-label="Cerca frazione, monte, strada, fiume o monumento" placeholder="Cerca frazione, monte, strada, fiume, monumento..." autocomplete="off">
+  <input id="search-input" type="text" aria-label="Cerca frazione, monte, strada, fiume, lago o monumento" placeholder="Cerca frazione, monte, strada, fiume, lago, monumento..." autocomplete="off">
   <div id="touch-hint"><span id="touch-map-hint">1 dito: ruota · 2 dita: zoom o sposta · Doppio tocco: sposta l&rsquo;auto</span><span id="touch-look-hint">Joystick: su accelera, gi&ugrave; frena o fa retromarcia, ai lati sterza. Trascina sulla scena per guardarti intorno.</span></div>
   <div id="search-results"></div>
 </div>
@@ -304,15 +304,66 @@ const G=D.geo,pl=(c,u,v)=>c[0]+c[1]*u+c[2]*v+c[3]*u*u+c[4]*u*v+c[5]*v*v+c[6]*u**
 function ll2xz(lon,lat){let u=0,v=0;const e=1e-4;for(let i=0;i<8;i++){const f0=pl(G.lo,u,v),g0=pl(G.la,u,v),
  a=(pl(G.lo,u+e,v)-f0)/e,b=(pl(G.lo,u,v+e)-f0)/e,c=(pl(G.la,u+e,v)-g0)/e,d=(pl(G.la,u,v+e)-g0)/e,det=a*d-b*c,f1=f0-lon,f2=g0-lat;
  u-=(d*f1-b*f2)/det;v-=(a*f2-c*f1)/det}return [u*1000,v*1000]}
-const inB=(x,z)=>x>=x0&&x<=x0+(w-1)*S&&z>=z0&&z<=z0+(h-1)*S;
-const WATER=[],POI=[];
+const mapMaxX=x0+(w-1)*S,mapMaxZ=z0+(h-1)*S;
+const inB=(x,z)=>x>=x0&&x<=mapMaxX&&z>=z0&&z<=mapMaxZ;
+const WATER=[],WATER_AREAS=[],POI=[];
+const WATER_AREA_TYPES={lake:'Lago',pond:'Stagno',basin:'Bacino',reservoir:'Bacino',river:'Fiume',canal:'Canale'};
+function waterAreaPath(rings){
+ const path=new Path2D();
+ for(const ring of rings){
+  path.moveTo(ring[0].x,ring[0].y);
+  for(let i=1;i<ring.length;i++)path.lineTo(ring[i].x,ring[i].y);
+  path.closePath();
+ }
+ return path;
+}
+function clipToMap(points){
+ for(const [axis,bound,sign] of [['x',x0,1],['x',mapMaxX,-1],['y',z0,1],['y',mapMaxZ,-1]]){
+  if(!points.length)break;
+  const clipped=[];let a=points.at(-1),da=(a[axis]-bound)*sign;
+  for(const b of points){const db=(b[axis]-bound)*sign;
+   if((da>=0)!==(db>=0))clipped.push(a.clone().lerp(b,da/(da-db)));
+   if(db>=0)clipped.push(b);a=b;da=db}
+  points=clipped;
+ }
+ return points;
+}
+function addWaterArea(p,g,id){
+ const dam=p.waterway==='dam',type=dam?'Diga':WATER_AREA_TYPES[p.water||p.waterway||p.landuse]||"Specchio d'acqua";
+ const polygons=[],bounds=new THREE.Box2();let area=0,target;
+ for(const polygon of g.type==='Polygon'?[g.coordinates]:g.coordinates){
+  const rings=polygon.map(ring=>ring.slice(0,-1).map(([lon,lat])=>new THREE.Vector2(...ll2xz(lon,lat))));
+  const [outer,...holes]=rings,vertices=rings.flat();
+  const faces=THREE.ShapeUtils.triangulateShape(outer,holes);let visible=false;
+  // Il punto di ricerca deve cadere nell'area visibile, non su un'isola o fuori mappa.
+  for(const face of faces){
+   const points=clipToMap(face.map(i=>vertices[i]));
+   if(points.length<3)continue;
+   const size=Math.abs(THREE.ShapeUtils.area(points));
+   if(!size)continue;
+   visible=true;
+   for(const v of points)bounds.expandByPoint(v);
+   if(size>area){
+    area=size;
+    target=points.reduce((sum,v)=>sum.add(v),new THREE.Vector2()).multiplyScalar(1/points.length);
+   }
+  }
+  if(visible)polygons.push(rings);
+ }
+ if(!target)return;
+ const name=p.name||(id?`${type} (OSM ${id.replace(/^\w+\//,'')})`:type);
+ const dist=THREE.MathUtils.clamp(bounds.getSize(new THREE.Vector2()).length()*.8,300,2200);
+ WATER_AREAS.push({name,type,x:target.x,z:target.y,dist,dam,polygons,bounds,paths:polygons.map(waterAreaPath)});
+}
 const POI_T={castle:['♜','Castello'],ruins:['♜','Rovine'],monument:['◆','Monumento'],memorial:['◆','Memoriale'],
  archaeological_site:['⌂','Sito archeologico'],church:['✝','Chiesa'],chapel:['✝','Cappella'],place_of_worship:['✝','Luogo di culto'],
  wayside_cross:['✝','Croce'],wayside_shrine:['✝','Edicola'],spring:['◉','Sorgente'],source:['◉','Sorgente'],viewpoint:['◎','Belvedere'],
  tower:['♜','Torre'],fountain:['◉','Fontana']};
 {const wayNames=new Set(OSM.features.filter(f=>f.geometry.type==='LineString'&&f.properties.waterway).map(f=>f.properties.name));
- for(const {properties:p,geometry:g} of OSM.features){
-  if(p.waterway){
+ for(const {id,properties:p,geometry:g} of OSM.features){
+  if(g.type==='Polygon'||g.type==='MultiPolygon'){
+   if(p.natural==='water'||p.landuse==='reservoir'||p.water||p.waterway)addWaterArea(p,g,id||p['@id']);
+  }else if(p.waterway){
    if(g.type==='MultiLineString'&&wayNames.has(p.name))continue; // relazione = duplicato delle sue way (e prosegue fino al Nera)
    const parts=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
    for(const part of parts){let cur=[];const flush=()=>{if(cur.length>1)WATER.push({p,pts:cur});cur=[]};
@@ -324,6 +375,33 @@ const POI_T={castle:['♜','Castello'],ruins:['♜','Rovine'],monument:['◆','M
    if(!name||!t)continue;const [x,z]=ll2xz(...g.coordinates);if(!inB(x,z))continue;
    POI.push({name,icon:t[0],type:t[1],x,z});
   }}}
+// Indice per riga del DEM: esclude la vegetazione da acqua e dighe.
+const hydroAreaRows=new Map();
+for(const {polygons,bounds:{min,max}} of WATER_AREAS){
+ for(const rings of polygons){
+  const rows=new Map();
+  for(const ring of rings)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+   const a=ring[j],b=ring[i];
+   if(a.y===b.y)continue;
+   const edge=[a.x,a.y,b.y,(b.x-a.x)/(b.y-a.y)];
+   const first=Math.floor(Math.max(min.y,Math.min(a.y,b.y))/S),last=Math.floor(Math.min(max.y,Math.max(a.y,b.y))/S);
+   for(let row=first;row<=last;row++)(rows.get(row)||rows.set(row,[]).get(row)).push(edge);
+  }
+  for(const [row,edges] of rows)(hydroAreaRows.get(row)||hydroAreaRows.set(row,[]).get(row)).push({min,max,edges});
+ }
+}
+function inHydroArea(x,z){
+ const polygons=hydroAreaRows.get(Math.floor(z/S));
+ if(!polygons)return false;
+ for(const {min,max,edges} of polygons){
+  if(x<min.x||x>max.x||z<min.y||z>max.y)continue;
+  // Come nella maschera evenodd: un anello interno lascia l'isola sulla terraferma.
+  let inside=false;
+  for(const [ax,az,bz,slope] of edges)if((az>z)!==(bz>z)&&x<ax+(z-az)*slope)inside=!inside;
+  if(inside)return true;
+ }
+ return false;
+}
 // indice spaziale dei segmenti dei corsi d'acqua (celle da 32 m): serve a scavo strade e ponti
 const RV=new Map(),RVS=[],RC=32;
 for(const {p,pts} of WATER){const hw=p.waterway==='river'?4:1.6;for(let i=0;i<pts.length-1;i++){const id=RVS.push([pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1],hw])-1,m=hw+12;
@@ -535,14 +613,46 @@ const sky=new THREE.Mesh(new THREE.SphereGeometry(60000,48,24),new THREE.ShaderM
 // terreno a chunk da 1 km
 // terreno: prati, faggete a macchie sotto i 1700 m, praterie d'alta quota, roccia sui pendii ripidi
 const TREE_MAX=CL.quotaAlberi||1400; // quota (m) oltre la quale non crescono alberi
-const TER=[],CH=100,tmat=new THREE.ShaderMaterial({uniforms:UN,
+// Una maschera sul terreno conserva il contorno OSM senza far sprofondare l'acqua nel DEM.
+function makeWaterAreaUniforms(){
+ if(!WATER_AREAS.length)return {};
+ const bounds=new THREE.Box2();
+ for(const area of WATER_AREAS)bounds.union(area.bounds);
+ bounds.expandByScalar(2);
+ const size=bounds.getSize(new THREE.Vector2()),maxSize=Math.min(4096,renderer.capabilities.maxTextureSize);
+ const canvas=document.createElement('canvas');
+ canvas.width=Math.min(maxSize,Math.ceil(size.x));
+ canvas.height=Math.min(maxSize,Math.ceil(size.y));
+ const ctx=canvas.getContext('2d');
+ ctx.scale(canvas.width/size.x,canvas.height/size.y);
+ ctx.translate(-bounds.min.x,-bounds.min.y);
+ for(const dam of [false,true])for(const area of WATER_AREAS){
+  if(area.dam!==dam)continue;
+  ctx.fillStyle=dam?'#000':'#fff';
+  for(const path of area.paths)ctx.fill(path,'evenodd');
+ }
+ const mask=new THREE.CanvasTexture(canvas);mask.flipY=false;
+ return {areaMask:{value:mask},areaOrigin:{value:bounds.min},areaSize:{value:size}};
+}
+const areaUniforms=makeWaterAreaUniforms();
+const TER=[],CH=100,tmat=new THREE.ShaderMaterial({uniforms:{...UN,...areaUniforms},
  vertexShader:'attribute float msk;varying vec3 vW,vN;varying float vM;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normal;vM=msk;gl_Position=projectionMatrix*viewMatrix*w;}',
- fragmentShader:NZ+`varying vec3 vW,vN;varying float vM;void main(){vec3 n=normalize(vN);float e=vW.y,a=fbm(vW.xz*.003),b=fbm(vW.xz*.04),g=vn(vW.xz*.6);
+ fragmentShader:NZ+(areaUniforms.areaMask?'uniform sampler2D areaMask;uniform vec2 areaOrigin,areaSize;':'')+`varying vec3 vW,vN;varying float vM;void main(){vec3 n=normalize(vN);float e=vW.y,a=fbm(vW.xz*.003),b=fbm(vW.xz*.04),g=vn(vW.xz*.6);
  vec3 c=mix(vec3(.34,.45,.19),vec3(.42,.47,.22),b);
  float fo=smoothstep(.48,.6,a+.1*b)*(1.-smoothstep(${TREE_MAX-100}.,${TREE_MAX}.,e+80.*b));c=mix(c,vec3(.13,.22,.10)*(.8+.4*b),fo);
  c=mix(c,vec3(.56,.52,.33),smoothstep(1650.,1850.,e+150.*(a-.5))*(1.-fo));
  c=mix(c,vec3(.50,.47,.43)*(.8+.4*b),smoothstep(.32,.5,1.-n.y+.15*(b-.5)));c*=.9+.2*g;
  if(vM<.5)c=mix(c,vec3(dot(c,vec3(.33))),.6)*.75;
+ ${areaUniforms.areaMask?`vec2 uv=(vW.xz-areaOrigin)/areaSize;
+ if(all(greaterThanEqual(uv,vec2(0.)))&&all(lessThanEqual(uv,vec2(1.)))){
+  vec4 mask=texture2D(areaMask,uv);
+  if(mask.a>0.){
+   float ripples=vn(vW.xz*.18+vec2(time*.22,-time*.09));
+   vec3 water=mix(vec3(.035,.21,.27),vec3(.095,.38,.43),.6*b+.4*ripples);
+   c=mix(c,mix(vec3(.48,.46,.41),water,mask.r),mask.a);
+   n=normalize(mix(n,vec3(0.,1.,0.),mask.r*mask.a));
+  }
+ }`:''}
  gl_FragColor=vec4(shade(c,n,vW),1.);}`});
 for(let cj=0;cj<h-1;cj+=CH)for(let ci=0;ci<w-1;ci+=CH){
  const n=Math.min(CH,w-1-ci),m=Math.min(CH,h-1-cj),pos=[],nor=[],cl=[],idx=[];
@@ -1268,6 +1378,7 @@ function buildSearchIndex() {
   // 4. Fiumi e torrenti (un risultato per nome)
   WATER_IDX.forEach(({p,pts},name)=>{const [x,z]=pts[pts.length>>1];
     list.push({ name, type: p.waterway==='river' ? 'Fiume' : 'Torrente', x, z, dist: p.waterway==='river' ? 900 : 600 })});
+  WATER_AREAS.forEach(({name,type,x,z,dist}) => list.push({name,type,x,z,dist}));
 
   // 5. Monumenti, castelli, rovine, sorgenti...
   POI.forEach(o => list.push({ name: o.name, type: o.type, x: o.x, z: o.z, dist: 450 }));
@@ -1351,7 +1462,7 @@ searchInput.addEventListener('input', () => {
   matches.forEach(item => {
     const row = document.createElement('div');
     row.className = 'search-item';
-    row.innerHTML = `<span>${item.name}</span><span class="search-tag">${item.type}</span>`;
+    row.innerHTML = `<span>${esc(item.name)}</span><span class="search-tag">${item.type}</span>`;
     row.addEventListener('click', () => {
       flyTo(item.x, item.z, item.dist, item.type);
       searchInput.value = item.name;
@@ -1391,9 +1502,10 @@ setTimeout(()=>document.getElementById('src').classList.add('is-hidden'),15000);
 let lastSunUpdate = 0;
 
 
-// ===== Mini-mappa di guida: strade entro 50 m, ruotata secondo il senso di marcia; visibile solo in guida =====
+// ===== Mini-mappa di guida e volo: strade e acque entro 50 m, ruotate secondo la direzione =====
 const drawMini=(()=>{const R=50,N=400,k=N/2/R,CELL=100,grid=new Map(),view=document.createElement('canvas'),v=view.getContext('2d');
  view.width=view.height=N;view.id='mini';view.setAttribute('aria-label','Mini-mappa');document.body.appendChild(view);
+ const waterColor='#64b6e4',waterAreas=WATER_AREAS.filter(area=>!area.dam);
  for(const r of D.r){const wd=RW[r[0]]||1.5;for(let i=1;i+3<r.length;i+=3){const g=[r[i],r[i+1],r[i+3],r[i+4],wd,!!RW[r[0]]],
    key=Math.floor((g[0]+g[2])/2/CELL)+','+Math.floor((g[1]+g[3])/2/CELL);if(!grid.has(key))grid.set(key,[]);grid.get(key).push(g)}}
   return()=>{if(!drive&&!fly)return;
@@ -1401,6 +1513,17 @@ const drawMini=(()=>{const R=50,N=400,k=N/2/R,CELL=100,grid=new Map(),view=docum
   for(let i=cx-1;i<=cx+1;i++)for(let j=cz-1;j<=cz+1;j++)near.push(...grid.get(i+','+j)||[]);
   v.clearRect(0,0,N,N);v.save();v.beginPath();v.arc(N/2,N/2,N/2,0,7);v.clip();v.fillStyle='rgba(52,66,48,.88)';v.fillRect(0,0,N,N);
   v.translate(N/2,N/2);v.rotate(heading);v.scale(k,k);v.translate(-x,-z);v.lineCap=v.lineJoin='round';
+  const rivers=new Set();
+  for(let i=Math.floor((x-R)/RC);i<=Math.floor((x+R)/RC);i++)
+   for(let j=Math.floor((z-R)/RC);j<=Math.floor((z+R)/RC);j++)
+    for(const id of RV.get(i+','+j)||[])rivers.add(id);
+  v.strokeStyle=v.fillStyle=waterColor;
+  for(const id of rivers){const [ax,az,bx,bz,hw]=RVS[id];
+   v.beginPath();v.moveTo(ax,az);v.lineTo(bx,bz);v.lineWidth=hw*2;v.stroke()}
+  for(const {bounds:{min,max},paths} of waterAreas){
+   if(max.x<x-R||min.x>x+R||max.y<z-R||min.y>z+R)continue;
+   for(const path of paths)v.fill(path,'evenodd');
+  }
   for(const road of [false,true])for(const g of near)if(g[5]===road){v.beginPath();v.moveTo(g[0],g[1]);v.lineTo(g[2],g[3]);v.strokeStyle=road?'#f4f4f4':'#c9b48a';v.lineWidth=g[4];v.stroke()}
   v.restore();v.beginPath();v.moveTo(N/2,N/2-18);v.lineTo(N/2+12,N/2+14);v.lineTo(N/2,N/2+7);v.lineTo(N/2-12,N/2+14);v.closePath();
   v.fillStyle='#ffd21f';v.strokeStyle='#111';v.lineWidth=4;v.stroke();v.fill()}})();
@@ -1514,7 +1637,7 @@ const veg=(()=>{
       if(!list)continue;
       const ny=1/Math.hypot(1,(hAt(i+1,j)-hAt(i-1,j))/(2*S),(hAt(i,j+1)-hAt(i,j-1))/(2*S));
       const v=nearRiver(x,z);
-      if(1-ny+.15*(n-.5)>.4||(v&&v.d<3)||blocked(x,z))continue; // roccia, acqua, strade, case
+      if(1-ny+.15*(n-.5)>.4||(v&&v.d<3)||inHydroArea(x,z)||blocked(x,z))continue;
       y0=Math.min(y0,e);y1=Math.max(y1,e);
       if(list===trees&&(fbm(x*.0018+31,z*.0018+7)>.55||rand(ix,iz,8)<.06))list=firs; // abeti a macchie + qualcuno sparso
       list.push([x,e-.3,z,rand(ix,iz,5),rand(ix,iz,6),rand(ix,iz,7)]);
@@ -1600,7 +1723,7 @@ float windAt(vec2 p,float t){
       if(1/l<.7||(rv&&rv.d<3))continue; // roccia e acqua
       const tall=.8+.5*R();
       for(let k=4+(R()*5|0);k&&n<max;k--){
-        const x=cx+(R()-.5)*1.5,z=cz+(R()-.5)*1.5;if(blocked(x,z))continue;
+        const x=cx+(R()-.5)*1.5,z=cz+(R()-.5)*1.5;if(blocked(x,z)||inHydroArea(x,z))continue;
         const y=hT(x,z)-.03;y0=Math.min(y0,y);y1=Math.max(y1,y);
         off.set([x,y,z],n*3);nor.set([nx/l,1/l,nz/l],n*3);
         dat.set([R()*6.283,(.22+.3*R())*tall,.05+.04*R(),R()],n*4);n++;
