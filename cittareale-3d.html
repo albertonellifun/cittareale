@@ -761,7 +761,7 @@ const exhaust=(()=>{
         next+=.13;
         const p=particles[cursor++%particles.length],back=new THREE.Vector3(0,0,1).applyQuaternion(car.quaternion);
         p.life=0;p.max=1.05+Math.random()*.25;p.velocity.copy(back).multiplyScalar(.12).add(new THREE.Vector3((Math.random()-.5)*.05,.09+Math.random()*.04,(Math.random()-.5)*.05));
-        p.sprite.position.copy(car.localToWorld(new THREE.Vector3(.5,.16,1.02)));p.sprite.visible=true;
+        p.sprite.position.copy(car.localToWorld(new THREE.Vector3(.35,.16,1.02)));p.sprite.visible=true;
       }
     }else next=0;
     for(const p of particles){
@@ -769,7 +769,7 @@ const exhaust=(()=>{
       p.life+=dt;
       if(p.life>=p.max){p.sprite.visible=false;continue}
       const t=p.life/p.max;p.sprite.position.addScaledVector(p.velocity,dt);p.velocity.y+=.035*dt;
-      const size=.09+.24*t;p.sprite.scale.set(size,size,1);p.mat.opacity=.2*(1-t);
+      const size=.09+.50*t;p.sprite.scale.set(size,size,1);p.mat.opacity=.1*(1-t);
     }
   };
 })();
