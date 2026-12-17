@@ -222,7 +222,50 @@ canvas { display: block; touch-action: none; }
 'use strict';
 const {OrbitControls}=THREE;
 if(!window.COMUNE)return;
-const {D,OSM}=window.COMUNI[COMUNE];
+const {D:source,OSM}=window.COMUNI[COMUNE];
+function roundPolyline(pts,radius,spacing,locked=()=>false){
+ if(pts.length<2)return pts.slice();
+ const out=[pts[0]],dims=pts[0].length;
+ const lineTo=p=>{const a=out.at(-1),length=Math.hypot(p[0]-a[0],p[1]-a[1]),n=spacing?Math.ceil(length/spacing):1;
+  if(!length)return;
+  for(let k=1;k<=n;k++)out.push(k===n?p.slice():p.map((v,j)=>a[j]+(v-a[j])*k/n))};
+ for(let i=1;i<pts.length-1;i++){const a=pts[i-1],b=pts[i],c=pts[i+1],ab=Math.hypot(b[0]-a[0],b[1]-a[1]),bc=Math.hypot(c[0]-b[0],c[1]-b[1]);
+  if(!ab||!bc||locked(i)||(b[0]-a[0])*(c[0]-b[0])+(b[1]-a[1])*(c[1]-b[1])>ab*bc*.9999){lineTo(b);continue}
+  const r=Math.min(radius,ab*.35,bc*.35),start=b.map((v,j)=>v+(a[j]-v)*r/ab),end=b.map((v,j)=>v+(c[j]-v)*r/bc);
+  lineTo(start);const n=Math.max(2,Math.ceil(2*r/2));
+  for(let k=1;k<=n;k++){const t=k/n,u=1-t,p=[];for(let j=0;j<dims;j++)p.push(u*u*start[j]+2*u*t*b[j]+t*t*end[j]);out.push(p)}}
+ lineTo(pts.at(-1));return out;
+}
+// Mantiene fermi gli incroci condivisi, così le strade rimangono collegate.
+function smoothRoads(roads){const cell=2.5,vertices=new Map(),points=roads.map(r=>{const pts=[];for(let k=1;k+2<r.length;k+=3)pts.push([r[k],r[k+1],r[k+2]]);return pts});
+ points.forEach((pts,id)=>pts.forEach(([x,z],i)=>{const key=Math.floor(x/cell)+','+Math.floor(z/cell);
+  (vertices.get(key)||vertices.set(key,[]).get(key)).push([x,z,id,i])}));
+ const nearby=(x,z)=>{const result=[],cx=Math.floor(x/cell),cz=Math.floor(z/cell);
+  for(let a=cx-1;a<=cx+1;a++)for(let b=cz-1;b<=cz+1;b++)for(const v of vertices.get(a+','+b)||[])
+   if(Math.hypot(x-v[0],z-v[1])<cell)result.push(v);
+  return result};
+ const rounded=points.map((pts,id)=>roundPolyline(pts,3,0,i=>nearby(pts[i][0],pts[i][1]).some(([, ,other,j])=>other!==id||Math.abs(j-i)>1)));
+ const done=new Set(),curve=(a,b,c,t)=>a.map((v,j)=>(1-t)**2*v+2*(1-t)*t*b[j]+t*t*c[j]);
+ points.forEach((pts,id)=>{for(const i of [0,pts.length-1]){const key=id+','+i;if(done.has(key)||pts.length<2)continue;
+  const [x,z]=pts[i],near=nearby(x,z),matches=near.filter(([px,pz])=>Math.hypot(x-px,z-pz)<=.1);
+  if(matches.length!==2)continue;
+  const other=matches.find(([, ,road])=>road!==id);if(!other)continue;
+  const [, ,oid,oi]=other;if(oi!==0&&oi!==points[oid].length-1)continue;
+  if(near.some(([, ,road,j])=>road===id?Math.abs(j-i)>1:road===oid?Math.abs(j-oi)>1:true))continue;
+  const A=rounded[id],B=rounded[oid],ae=i!==0,be=oi!==0,pa=A[ae?A.length-1:0],pb=B[be?B.length-1:0],
+   aa=A[ae?A.length-2:1],bb=B[be?B.length-2:1];
+  if(!aa||!bb||Math.abs(pa[2]-pb[2])>1)continue;
+  const center=pa.map((v,j)=>(v+pb[j])/2),la=Math.hypot(aa[0]-center[0],aa[1]-center[1]),lb=Math.hypot(bb[0]-center[0],bb[1]-center[1]),r=Math.min(3,la*.35,lb*.35);
+  if(r<.05)continue;
+  const a=center.map((v,j)=>v+(aa[j]-v)*r/la),b=center.map((v,j)=>v+(bb[j]-v)*r/lb),mid=curve(a,center,b,.5),
+   left=[a,curve(a,center,b,.25),mid],right=[mid,curve(a,center,b,.75),b];
+  if(ae)A.splice(A.length-1,1,...left);else A.splice(0,1,...left.reverse());
+  if(be)B.splice(B.length-1,1,...right.reverse());else B.splice(0,1,...right);
+  done.add(key);done.add(oid+','+oi);
+ }});
+ return roads.map((r,id)=>{const result=[r[0]];for(const p of rounded[id])result.push(...p);return result});
+}
+const D={...source,r:smoothRoads(source.r)};
 const CL = (window.COMUNI_LIST||[]).find(c=>c.key===COMUNE)||{};
 {
 const a=document.createElement('a');
@@ -240,6 +283,11 @@ const {w,h,x0,z0}=D,S=10;
 // vista iniziale: INIT_ZOOM 1 = comune intero, 2 = 200% (camera a metà distanza); ROT_SPEED = rotazione automatica all'avvio (2 = un giro in ~30 s a 60 fps)
 const CAM_DIST=2.5,DRIVE_FOV=62; // camera di guida: distanza dall'auto (m) e campo visivo verticale (°)
 const INIT_ZOOM=4,ROT_SPEED=.4;
+const CAR_VMAX=25;
+const CAR_VMAX_SHIFT=50;
+const EAGLE_VMAX=50;
+const EAGLE_VMAX_SHIFT=100; // m/s con Shift; per l'aquila in volo orizzontale
+const MIN_CART_DISTANCE=1.3,MIN_GRASS_DISTANCE=.15; // distanza minima dal bordo della carreggiata (m)
 // raggio dei cartelli: calcolato dalle case di ogni località, forzabile in comuni.js (campo raggi)
 
 const raw=Uint8Array.from(atob(D.hm),c=>c.charCodeAt(0)),U=new Uint16Array(raw.buffer);
@@ -296,20 +344,43 @@ function gH(x,z){const y=hT(x,z),l=RSEG.get(Math.floor(x/RSC)+','+Math.floor(z/R
  for(const [ax,az,ay,bx,bz,by,hw] of l){const dx=bx-ax,dz=bz-az,t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz||1))),ex=ax+dx*t-x,ez=az+dz*t-z;const d=ex*ex+ez*ez;if(d<=hw*hw&&d<bd){bd=d;best=ay+(by-ay)*t}}return best}
 // ===== Strade in piano: il terreno attorno all'asse viene livellato (taglio a monte, rilevato a valle); vicino ai fiumi resta naturale =====
 const RW={primary:7,primary_link:6,secondary:6,tertiary:5,tertiary_link:5,unclassified:4.5,residential:4.5,service:3,track:2.5};
-const PROF=new Map(),SMOOTH_IT=30; // passate di levigatura del profilo stradale
+const SMOOTH_IT=30;let PROF; // passate di levigatura del profilo stradale
+function buildRoadProfiles(roads,height){
+ const grid=new Map(),H=[],N=[],profiles=new Map(),paths=[],vertices=new Map();
+ roads.forEach((r,id)=>{if(!RW[r[0]])return;for(let k=1;k+2<r.length;k+=3){const key=r[k]+','+r[k+1],owner=vertices.get(key);
+  if(owner===undefined)vertices.set(key,id);else if(owner!==id)vertices.set(key,-1)}});
+ const node=(x,z)=>{const cx=Math.floor(x/3),cz=Math.floor(z/3);
+  for(let a=cx-1;a<=cx+1;a++)for(let b=cz-1;b<=cz+1;b++)for(const [px,pz,i] of grid.get(a+','+b)||[])if(Math.hypot(px-x,pz-z)<2.5)return i;
+  const i=H.push(height(x,z))-1,k=cx+','+cz;(grid.get(k)||grid.set(k,[]).get(k)).push([x,z,i]);N.push([]);return i};
+ for(const r of roads){if(!RW[r[0]]||r.length<7)continue;
+  const samples=[],sections=[],anchors=[0];let dist=0;
+  const add=(x,z,d)=>{const id=node(x,z),prev=samples.at(-1);
+   if(prev&&prev.id!==id){N[prev.id].push(id);N[id].push(prev.id)}
+   samples.push({d,id})};
+  for(let k=1;k+3<r.length;k+=3){const ax=r[k],az=r[k+1],bx=r[k+3],bz=r[k+4],len=Math.hypot(bx-ax,bz-az),end=dist+len;
+   sections.push({ax,az,bx,bz,start:dist,len,n:Math.max(1,Math.ceil(len/4))});dist=end;
+   if(k+6<r.length&&vertices.get(bx+','+bz)===-1&&dist>anchors.at(-1))anchors.push(dist)}
+  if(dist>anchors.at(-1))anchors.push(dist);
+  add(r[1],r[2],0);let section=0;
+  for(let i=1;i<anchors.length;i++){const start=anchors[i-1],len=anchors[i]-start,n=Math.ceil(len/4);
+   for(let m=1;m<=n;m++){const d=m===n?anchors[i]:start+len*m/n;
+    while(section+1<sections.length&&sections[section].start+sections[section].len<d)section++;
+    const s=sections[section],t=s.len?(d-s.start)/s.len:0;add(t===1?s.bx:s.ax+(s.bx-s.ax)*t,t===1?s.bz:s.az+(s.bz-s.az)*t,d)}}
+  paths.push({samples,sections})}
+ let A=Float32Array.from(H),B=A.slice();
+ for(let it=0;it<SMOOTH_IT;it++){for(let i=0;i<A.length;i++){let t=0;for(const j of N[i])t+=A[j];B[i]=N[i].length?(A[i]+t/N[i].length)/2:A[i]}[A,B]=[B,A]}
+ for(const {samples,sections} of paths){let j=0;
+  const at=d=>{while(j+1<samples.length&&samples[j+1].d<d)j++;
+   const a=samples[j],b=samples[Math.min(j+1,samples.length-1)],t=b.d>a.d?(d-a.d)/(b.d-a.d):0;return A[a.id]+(A[b.id]-A[a.id])*t};
+  for(const s of sections){const values=[];for(let m=0;m<=s.n;m++)values.push(at(s.start+s.len*m/s.n));
+   profiles.set(s.ax+','+s.az+','+s.bx+','+s.bz,values)}}
+ return profiles;
+}
 {const HG0=HG.slice(),a0=(i,j)=>HG0[Math.min(h-1,Math.max(0,j))*w+Math.min(w-1,Math.max(0,i))],
  hs=(x,z)=>{const gx=Math.min(w-1.001,Math.max(0,(x-x0)/S)),gz=Math.min(h-1.001,Math.max(0,(z-z0)/S)),i=gx|0,j=gz|0,fx=gx-i,fz=gz-j,a=a0(i,j),b=a0(i+1,j),c=a0(i,j+1),d=a0(i+1,j+1);return fx+fz<=1?a+(b-a)*fx+(c-a)*fz:d+(c-d)*(1-fx)+(b-d)*(1-fz)},
  DST=new Float32Array(w*h).fill(1e9),TGT=new Float32Array(w*h),touched=[],RF=6,RB=7,RR=RF+RB,sm=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
- {const id=new Map(),H=[],N=[],node=(x,z)=>{const cx=Math.floor(x/3),cz=Math.floor(z/3); // fonde i campioni entro 2,5 m: collega anche gli innesti a metà strada
-   for(let a=cx-1;a<=cx+1;a++)for(let b=cz-1;b<=cz+1;b++)for(const [px,pz,i] of id.get(a+','+b)||[])if(Math.hypot(px-x,pz-z)<2.5)return i;
-   const i=H.push(hs(x,z))-1,k=cx+','+cz;if(!id.has(k))id.set(k,[]);id.get(k).push([x,z,i]);N.push([]);return i};
-  for(const r of D.r){if(!RW[r[0]])continue;
-   for(let k=1;k+3<r.length;k+=3){const ax=r[k],az=r[k+1],bx=r[k+3],bz=r[k+4],n=Math.max(1,Math.ceil(Math.hypot(bx-ax,bz-az)/4)),ids=[node(ax,az)];
-    for(let m=1;m<=n;m++){ids.push(node(ax+(bx-ax)*m/n,az+(bz-az)*m/n));N[ids[m-1]].push(ids[m]);N[ids[m]].push(ids[m-1])}
-    PROF.set(ax+','+az+','+bx+','+bz,ids)}}
-  let A=Float32Array.from(H),B=A.slice();
-  for(let it=0;it<SMOOTH_IT;it++){for(let i=0;i<A.length;i++){let t=0;for(const j of N[i])t+=A[j];B[i]=N[i].length?(A[i]+t/N[i].length)/2:A[i]}[A,B]=[B,A]}
-  for(const [k,ids] of PROF)PROF.set(k,ids.map(i=>A[i]))}
+ // Campioni altimetrici uniformi lungo la strada, indipendenti dai vertici ravvicinati delle curve.
+ PROF=buildRoadProfiles(D.r,hs);
  for(const r of D.r){if(!RW[r[0]])continue;
   for(let k=1;k+3<r.length;k+=3){const ax=r[k],az=r[k+1],bx=r[k+3],bz=r[k+4],n=Math.max(1,Math.ceil(Math.hypot(bx-ax,bz-az)/4));
    for(let m=0;m<=n;m++){const x=ax+(bx-ax)*m/n,z=az+(bz-az)*m/n,hc=PROF.get(ax+','+az+','+bx+','+bz)[m],i1=Math.min(w-1,Math.ceil((x+RR-x0)/S)),j1=Math.min(h-1,Math.ceil((z+RR-z0)/S));
@@ -681,8 +752,20 @@ function placeRadii(places,buildings,forced){const own=places.map(()=>[]);
   while(todo.length){const c=todo.pop();dist.push(far(c));
    for(let k=rest.length-1;k>=0;k--)if(Math.hypot(rest[k][0]-c[0],rest[k][1]-c[1])<40)todo.push(...rest.splice(k,1))}
   dist.sort((a,b)=>a-b);return Math.round(Math.min(400,Math.max(25,dist.length?dist[Math.floor(dist.length*.9)]+10:25)))})}
-{const radii=placeRadii(D.p,D.b,(window.COMUNI_LIST||[]).find(c=>c.key===COMUNE)?.raggi||{}),HW=[3.5,2.25],KS={primary:0,primary_link:0,secondary:0,tertiary:0,tertiary_link:1,unclassified:1,residential:1};
+{const radii=placeRadii(D.p,D.b,(window.COMUNI_LIST||[]).find(c=>c.key===COMUNE)?.raggi||{}),KS={primary:0,primary_link:0,secondary:0,tertiary:0,tertiary_link:1,unclassified:1,residential:1};
  const post=new THREE.CylinderGeometry(.035,.035,2.1,8),pm=new THREE.MeshLambertMaterial({color:0x9aa0a6}),edge=new THREE.MeshLambertMaterial({color:0x8c9096}),cache={};
+ const roads=new Map(),cell=32,depth=.07;
+ for(const r of D.r){const clearance=(RW[r[0]]||1.4)/2+MIN_CART_DISTANCE+depth;
+  for(let k=1;k+3<r.length;k+=3){const ax=r[k],az=r[k+1],bx=r[k+3],bz=r[k+4],seg=[ax,az,bx,bz,clearance];
+   for(let x=Math.floor((Math.min(ax,bx)-clearance)/cell);x<=Math.floor((Math.max(ax,bx)+clearance)/cell);x++)
+    for(let z=Math.floor((Math.min(az,bz)-clearance)/cell);z<=Math.floor((Math.max(az,bz)+clearance)/cell);z++){const key=x+','+z;(roads.get(key)||roads.set(key,[]).get(key)).push(seg)}}}
+ const pointDist=(x,z,ax,az,bx,bz)=>{const dx=bx-ax,dz=bz-az,t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz||1)));return Math.hypot(x-ax-t*dx,z-az-t*dz)};
+ const intersects=(ax,az,bx,bz,cx,cz,dx,dz)=>{const ux=bx-ax,uz=bz-az,vx=dx-cx,vz=dz-cz,det=ux*vz-uz*vx;
+  if(Math.abs(det)<1e-9)return false;const t=((cx-ax)*vz-(cz-az)*vx)/det,u=((cx-ax)*uz-(cz-az)*ux)/det;return t>=0&&t<=1&&u>=0&&u<=1};
+ const signBlocked=(ax,az,bx,bz)=>{for(let x=Math.floor(Math.min(ax,bx)/cell);x<=Math.floor(Math.max(ax,bx)/cell);x++)
+  for(let z=Math.floor(Math.min(az,bz)/cell);z<=Math.floor(Math.max(az,bz)/cell);z++)for(const [cx,cz,dx,dz,r] of roads.get(x+','+z)||[])
+   if(intersects(ax,az,bx,bz,cx,cz,dx,dz)||Math.min(pointDist(ax,az,cx,cz,dx,dz),pointDist(bx,bz,cx,cz,dx,dz),pointDist(cx,cz,ax,az,bx,bz),pointDist(dx,dz,ax,az,bx,bz))<r)return true;
+  return false};
  function signMats(n){if(cache[n])return cache[n];const mk=bar=>{const c=document.createElement('canvas'),g=c.getContext('2d'),f='bold 110px Arial,Helvetica,sans-serif';g.font=f;
    c.width=Math.max(420,g.measureText(n).width+130);c.height=200;g.fillStyle='#f2f2ee';g.fillRect(0,0,c.width,c.height);g.strokeStyle='#161616';g.lineWidth=9;
    g.beginPath();g.roundRect?g.roundRect(14,14,c.width-28,c.height-28,22):g.rect(14,14,c.width-28,c.height-28);g.stroke();
@@ -690,18 +773,23 @@ function placeRadii(places,buildings,forced){const own=places.map(()=>[]);
    if(bar){g.strokeStyle='#c8102e';g.lineWidth=22;g.beginPath();g.moveTo(40,c.height-30);g.lineTo(c.width-40,30);g.stroke()}
    const t=new THREE.CanvasTexture(c);t.anisotropy=renderer.capabilities.getMaxAnisotropy();return [new THREE.MeshLambertMaterial({map:t,emissive:0x303030}),c.width/c.height]};
   const [fr,asp]=mk(false),[bk]=mk(true);return cache[n]={mf:[edge,edge,edge,edge,fr,edge],mb:[edge,edge,edge,edge,edge,bk],asp}}
- const placed=[];
+ const placed=[];let skipped=0;
  for(const [ip,[n,px,pz]] of D.p.entries()){const N=n.toUpperCase(),R=radii[ip];
   for(const r of D.r){const kd=KS[r[0]];if(kd===undefined)continue;
    for(let k=4;k<r.length;k+=3){const ax=r[k-3],az=r[k-2],bx=r[k],bz=r[k+1],da=Math.hypot(ax-px,az-pz),db=Math.hypot(bx-px,bz-pz);
     if((da>R)===(db>R))continue;
     const f=(da-R)/(da-db),cx=ax+(bx-ax)*f,cz=az+(bz-az)*f;let tx=bx-ax,tz=bz-az;if(da<=R){tx=-tx;tz=-tz}const l=Math.hypot(tx,tz)||1;tx/=l;tz/=l;
-    const off=HW[kd]+1.3,sx=cx-tz*off,sz=cz+tx*off;
+    const {mf,mb,asp}=signMats(N),wd=.6*asp,initial=RW[r[0]]/2+MIN_CART_DISTANCE+depth+wd/2;
+    let sx,sz,found=false;
+    for(let extra=0;extra<=50;extra+=.5){const off=initial+extra;sx=cx-tz*off;sz=cz+tx*off;
+     if(!signBlocked(sx+tz*wd/2,sz-tx*wd/2,sx-tz*wd/2,sz+tx*wd/2)){found=true;break}}
+    if(!found){skipped++;continue}
     if(placed.some(q=>q[0]===N&&Math.hypot(q[1]-sx,q[2]-sz)<20))continue;placed.push([N,sx,sz]);
-    const {mf,mb,asp}=signMats(N),wd=.6*asp,G=new THREE.Group(),bg=new THREE.BoxGeometry(wd,.6,.02);
+    const G=new THREE.Group(),bg=new THREE.BoxGeometry(wd,.6,.02);
     for(const [mm,z] of [[mf,.05],[mb,-.05]]){const p=new THREE.Mesh(bg,mm);p.position.set(0,1.75,z);G.add(p)} // due pannelli schiena contro schiena, pali in mezzo
     for(const x of [-wd*.32,wd*.32]){const m=new THREE.Mesh(post,pm);m.position.set(x,1.05,0);G.add(m)}
     G.position.set(sx,hT(sx,sz),sz);G.rotation.y=Math.atan2(-tx,-tz);scene.add(G)}}}
+ if(skipped)console.warn(`${skipped} cartelli non creati: nessuna posizione libera vicino alla strada`);
  nSign=placed.length}
 // confine comunale Istat
 {const p=[];for(let k=0;k<D.bd.length;k+=3)p.push(D.bd[k],D.bd[k+2],D.bd[k+1]);
@@ -861,7 +949,7 @@ function flyStep(dt){
         turn=clamp(key('ArrowLeft','ArrowLeft')-key('ArrowRight','ArrowRight')-joyX,-1,1),
     climb=clamp((keys.ArrowDown?1:0)-(keys.ArrowUp?1:0)-joyY,-1,1),k=1-Math.exp(-3*dt);
   e.roll+=(turn*.5-e.roll)*k;e.pitch+=(climb*.55-e.pitch)*k;e.yaw+=e.roll*1.6*dt;
-  const v=(key('ShiftLeft','ShiftRight')?110:35)*(1-e.pitch*.6); // in picchiata accelera
+  const v=(key('ShiftLeft','ShiftRight')?EAGLE_VMAX_SHIFT:EAGLE_VMAX)*(1-e.pitch*.6); // in picchiata accelera
   p.x=clamp(p.x-Math.sin(e.yaw)*Math.cos(e.pitch)*v*dt,x0,x0+(w-1)*S);
   p.z=clamp(p.z-Math.cos(e.yaw)*Math.cos(e.pitch)*v*dt,z0,z0+(h-1)*S);
   const ground=gH(p.x,p.z);
@@ -998,9 +1086,10 @@ function endCanvasTouch(e){
 canvas.addEventListener('pointerup',endCanvasTouch);
 canvas.addEventListener('pointercancel',endCanvasTouch);
 canvas.addEventListener('lostpointercapture',endCanvasTouch);
-function driveStep(dt){const k=c=>keys[c],fw=k('ArrowUp'),bk=k('ArrowDown'),vmax=k('ShiftLeft')||k('ShiftRight')?50:25;
+const CAR_ACCEL=3; // accelerazione in avanti (m/s2)
+function driveStep(dt){const k=c=>keys[c],fw=k('ArrowUp'),bk=k('ArrowDown'),vmax=(k('ShiftLeft')||k('ShiftRight')?CAR_VMAX_SHIFT:CAR_VMAX);
  const left=k('ArrowLeft'),right=k('ArrowRight');
- const acceleration=fw||bk?(fw?8:0)-(bk?12:0):joyY*(joyY>=0?8:12),steer=left||right?(left?1:0)-(right?1:0):-joyX;
+ const acceleration=fw||bk?(fw?CAR_ACCEL:0)-(bk?12:0):joyY*(joyY>=0?CAR_ACCEL:12),steer=left||right?(left?1:0)-(right?1:0):-joyX;
  sp+=acceleration*dt;if(!fw&&!bk&&joyY===0)sp*=1-.25*dt;sp=Math.max(-8,Math.min(vmax,sp));
  yaw+=steer*dt*1.6*Math.max(-1,Math.min(1,sp/8));
  const fx=-Math.sin(yaw),fz=-Math.cos(yaw),rx=-fz,rz=fx;
@@ -1060,15 +1149,41 @@ const waterMat=new THREE.ShaderMaterial({uniforms:UN,side:THREE.DoubleSide,polyg
   c+=vec3(1.,.86,.65)*spec*.85*fog;
   gl_FragColor=vec4(c,1.);
  }`});
+function joinWaterways(water){
+ const nodes=new Map(),edges=[],paths=[],tolerance=.1;
+ const endpoint=(pt,kind)=>{const ix=Math.floor(pt[0]/tolerance),iz=Math.floor(pt[1]/tolerance);
+  for(let x=ix-1;x<=ix+1;x++)for(let z=iz-1;z<=iz+1;z++)for(const node of nodes.get(kind+','+x+','+z)||[])
+   if(Math.hypot(pt[0]-node.x,pt[1]-node.z)<=tolerance)return node;
+  const node={x:pt[0],z:pt[1],links:[]},key=kind+','+ix+','+iz;(nodes.get(key)||nodes.set(key,[]).get(key)).push(node);return node};
+ for(const {p,pts} of water){const kind=p.waterway==='river'?'river':'stream',a=endpoint(pts[0],kind),b=endpoint(pts.at(-1),kind),edge={p,pts,ends:[a,b],used:false};
+  a.links.push(edge);b.links.push(edge);edges.push(edge)}
+ // Le way OSM indicano il verso della corrente: unirle solo se la direzione è coerente.
+ const adjacent=(edge,end)=>{const node=edge.ends[end];return node.links.length===2?node.links.find(e=>e!==edge&&e.ends[1-end]===node):null};
+ const walk=first=>{const start=first.ends[0];let node=start,edge=first;const pts=[];
+  while(edge&&!edge.used){edge.used=true;
+   for(let i=pts.length?1:0;i<edge.pts.length;i++)pts.push(edge.pts[i]);
+   node=edge.ends[1];edge=adjacent(edge,1)}
+  paths.push({p:first.p,pts,closed:node===start})};
+ for(const edge of edges)if(!edge.used&&!adjacent(edge,0))walk(edge);
+ for(const edge of edges)if(!edge.used)walk(edge);
+ return paths;
+}
 {const pos=[],uv=[],flows=[],idx=[];
- for(const {p,pts} of WATER){const hw=p.waterway==='river'?4:1.6,q=[];
-  for(let i=0;i<pts.length-1;i++){const [ax,az]=pts[i],[bx,bz]=pts[i+1],n=Math.max(1,Math.ceil(Math.hypot(bx-ax,bz-az)/5));
-   for(let k=0;k<n;k++)q.push([ax+(bx-ax)*k/n,az+(bz-az)*k/n])}q.push(pts.at(-1));
+ for(const {p,pts,closed} of joinWaterways(WATER)){if(closed)pts[pts.length-1]=pts[0];const hw=p.waterway==='river'?4:1.6,q=roundPolyline(pts,hw,2);
+  if(q.length<2)continue;
   const base=pos.length/3;let len=0;
-  for(let i=0;i<q.length;i++){const a=q[Math.max(0,i-1)],b=q[Math.min(q.length-1,i+1)],l=Math.hypot(b[0]-a[0],b[1]-a[1])||1,dx=(b[0]-a[0])/l,dz=(b[1]-a[1])/l;
+  for(let i=0;i<q.length;i++){const seam=closed&&(i===0||i===q.length-1),a=q[seam?q.length-2:Math.max(0,i-1)],b=q[seam?1:Math.min(q.length-1,i+1)],l=Math.hypot(b[0]-a[0],b[1]-a[1])||1,dx=(b[0]-a[0])/l,dz=(b[1]-a[1])/l;
    if(i)len+=Math.hypot(q[i][0]-q[i-1][0],q[i][1]-q[i-1][1]);
    for(const s of [-1,1]){const x=q[i][0]-dz*hw*s,z=q[i][1]+dx*hw*s;pos.push(x,hT(x,z)+.4,z);uv.push((s+1)/2,len/15);flows.push(dx,dz)}
-   if(i){const k=base+2*i;idx.push(k-2,k-1,k,k-1,k+1,k)}}}
+   if(i){const k=base+2*i;idx.push(k-2,k-1,k,k-1,k+1,k)}}
+  for(const end of closed?[]:[0,1]){const i=end?q.length-1:0,a=q[end?i-1:0],b=q[end?i:1],l=Math.hypot(b[0]-a[0],b[1]-a[1])||1,dx=(b[0]-a[0])/l,dz=(b[1]-a[1])/l,
+    [cx,cz]=q[i],v=end?len/15:0,center=pos.length/3,first=base+2*i;
+   pos.push(cx,hT(cx,cz)+.4,cz);uv.push(.5,v);flows.push(dx,dz);
+   let previous=first;
+   for(let j=1;j<=8;j++){let current=first+1;
+    if(j<8){const angle=-Math.PI/2+Math.PI*j/8,side=Math.sin(angle)*hw,along=Math.cos(angle)*hw*(end?1:-1),x=cx-dz*side+dx*along,z=cz+dx*side+dz*along;
+     current=pos.length/3;pos.push(x,hT(x,z)+.4,z);uv.push((side/hw+1)/2,v+along/15);flows.push(dx,dz)}
+    idx.push(center,previous,current);previous=current}}}
   const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
  geo.setAttribute('flow',new THREE.Float32BufferAttribute(flows,2));geo.setIndex(idx);geo.computeVertexNormals();
  scene.add(new THREE.Mesh(geo,waterMat))}
@@ -1469,7 +1584,7 @@ float windAt(vec2 p,float t){
     for(let j=Math.floor((Math.min(az,bz)-r)/BC);j<=Math.floor((Math.max(az,bz)+r)/BC);j++){const k=i+','+j;(BL.get(k)||BL.set(k,[]).get(k)).push(s)}};
   const blocked=(x,z)=>(BL.get(Math.floor(x/BC)+','+Math.floor(z/BC))||[]).some(([ax,az,bx,bz,r])=>{
     const dx=bx-ax,dz=bz-az,t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz||1)));return Math.hypot(ax+dx*t-x,az+dz*t-z)<r});
-  for(const r of D.r){const m=(RW[r[0]]||1.5)/2+.15;for(let k=1;k+3<r.length;k+=3)block(r[k],r[k+1],r[k+3],r[k+4],m)}
+  for(const r of D.r){const m=(RW[r[0]]||1.4)/2+MIN_GRASS_DISTANCE;for(let k=1;k+3<r.length;k+=3)block(r[k],r[k+1],r[k+3],r[k+4],m)}
   for(const b of D.b){let x=0,z=0,n=0,R=0;for(let k=11;k<b.length;k+=2){x+=b[k];z+=b[k+1];n++}x/=n;z/=n;
     for(let k=11;k<b.length;k+=2)R+=Math.hypot(b[k]-x,b[k+1]-z)/n;block(x,z,x,z,R+.3)}
   const group=new THREE.Group();scene.add(group);
